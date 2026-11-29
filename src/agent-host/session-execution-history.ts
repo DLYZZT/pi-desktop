@@ -129,8 +129,11 @@ export class SessionExecutionHistory {
     next.output = await captureExecutionOutput(this.store, event.toolName, event.result);
     const refs: Record<string, string> = {};
     if (result?.details && typeof result.details === "object") {
-      const mcp = (result.details as Record<string, unknown>).mcp;
-      if (mcp && typeof mcp === "object" && (mcp as Record<string, unknown>).outcomeUnknown === true)
+      const { mcp, outcomeUnknown } = result.details as Record<string, unknown>;
+      if (
+        outcomeUnknown === true ||
+        (mcp && typeof mcp === "object" && (mcp as Record<string, unknown>).outcomeUnknown === true)
+      )
         next.outcomeUnknown = true;
     }
     let observed = result?.details;

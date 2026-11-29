@@ -9,6 +9,7 @@ import { loadSessionToolSelection } from "./session-shell";
 import { buildLiveSessionStats } from "./session-stats";
 import { AUTO_ROUTING_PROVIDER } from "../contract/model-settings";
 import {
+  AgentSession,
   createAgentSessionFromServices,
   getAgentDir,
   SessionManager,
@@ -55,6 +56,8 @@ import { promptChannelTurn, cancelChannelAttachmentContext } from "./channel-att
 import { createDesktopSessionTools } from "./desktop-session-tools";
 import { SessionModelSelection } from "./session-model-selection";
 import { projectSessionRetry } from "./session-retry";
+import { abortWithinBudget, DEFAULT_SESSION_STOP_TIMING, installToolCancellation } from "./session-tool-cancellation";
+import type { SessionStopTiming } from "./session-tool-cancellation";
 import { ExtensionEditor, mountedEditorDraft } from "./extension-editor";
 import type { EditorDraft } from "../shared/extension-editor";
 import type { SessionRetryInfo } from "../contract/types";
@@ -162,8 +165,10 @@ export class AgentSessionWrapper {
     private readonly toolPolicy?: SessionToolPolicy,
     private readonly disposeMcp?: () => Promise<void>,
     readonly modelSelection = new SessionModelSelection(),
+    private readonly stopTiming: SessionStopTiming = DEFAULT_SESSION_STOP_TIMING,
   ) {
     this.inner = inner;
+    if (inner instanceof AgentSession) installToolCancellation(inner, stopTiming);
     this.toolPolicy?.setResourceReady(() => this.resourceReload.executionReady());
     this.requestedToolNames = requestedToolNames
       ? filterDesktopToolNames(requestedToolNames, process.platform)
@@ -631,7 +636,11 @@ export class AgentSessionWrapper {
       case "abort":
         this.turnDialogsCancelled = this.promptRunning;
         this.dialogs.cancelAll();
-        await this.withFinalRunningNotification(() => this.inner.abort());
+        await abortWithinBudget(
+          this.withFinalRunningNotification(() => this.inner.abort()),
+          this.stopTiming.abortResponseMs,
+          this.sessionId,
+        );
         return null;
 
       case "get_state": {

@@ -3,6 +3,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { MessageChannel } from "node:worker_threads";
 import { createAssistantMessageEventStream, getCurrentSystemPrompt } from "@earendil-works/pi-ai";
 import { createDeferred } from "#test-timing";
 import { Type } from "typebox";
@@ -14,19 +16,28 @@ import {
   createCodemodeExtension,
 } from "@earendil-works/pi-coding-agent";
 import { importTestBundle } from "#test-bundle";
+import { createRpcClient, createRpcServer } from "../contract/rpc.ts";
 
-const { AgentSessionWrapper, SessionToolPolicy, setAgentSessionSource, getAgentSessionSource } = await importTestBundle(
-  "pi-prompt-boundary",
-  {
-    packages: "external",
-    stdin: {
-      resolveDir: import.meta.dirname,
-      loader: "ts",
-      contents:
-        'export {AgentSessionWrapper} from "./rpc-manager.ts"; export {SessionToolPolicy} from "./session-tool-policy.ts"; export {setAgentSessionSource,getAgentSessionSource} from "./session-source.ts";',
-    },
+const {
+  AgentSessionWrapper,
+  SessionExecutionHistory,
+  SessionToolPolicy,
+  createAgentSettlementExtension,
+  setAgentSessionSource,
+  getAgentSessionSource,
+} = await importTestBundle("pi-prompt-boundary", {
+  packages: "external",
+  stdin: {
+    resolveDir: import.meta.dirname,
+    loader: "ts",
+    contents: `
+        export {AgentSessionWrapper} from "./rpc-manager.ts";
+        export {SessionExecutionHistory} from "./session-execution-history.ts";
+        export {SessionToolPolicy} from "./session-tool-policy.ts";
+        export {createAgentSettlementExtension} from "./agent-settlement.ts";
+        export {setAgentSessionSource, getAgentSessionSource} from "./session-source.ts";`,
   },
-);
+});
 const { createLegacyChannelContextExtension } = await importTestBundle("pi-channel-context", {
   packages: "external",
   entryPoints: [path.join(import.meta.dirname, "legacy-channel-context.ts")],
@@ -757,3 +768,464 @@ test("Desktop abort settles once while preserving a tool's completed late result
   assert.equal(requests.length >= 2, true);
   assert.equal(JSON.stringify(requests.slice(1)).includes("LATE_PROCESS_RESULT_42"), true);
 });
+
+const FAST_STOP_TIMING = { abortResponseMs: 2_000, toolGraceMs: 300, nestedToolGraceMs: 150, modelGraceMs: 200 };
+
+for (const nested of [false, true]) {
+  test(
+    `Stop RPC settles a turn even if its ${nested ? "nested" : "direct"} tool ignores cancellation`,
+    { timeout: 8_000 },
+    async (t) => {
+      const cwd = mkdtempSync(path.join(tmpdir(), "pi-stop-tool-"));
+      const manager = SessionManager.create(cwd, cwd);
+      setAgentSessionSource(manager, "local");
+      const history = new SessionExecutionHistory(manager, path.join(cwd, "desktop"));
+      const enteredTool = createDeferred(),
+        releaseTool = createDeferred(),
+        returnedTool = createDeferred(),
+        nextRequest = createDeferred(),
+        releaseNext = createDeferred();
+      const lateResult = { content: [{ type: "text", text: "LATE_TOOL_OUTPUT" }] };
+      const toolName = nested ? "call_slow_tool" : "slow_tool";
+      let staleCalls = 0;
+      const services = await createAgentSessionServices({
+        cwd,
+        agentDir: cwd,
+        settingsManager: SettingsManager.inMemory({ cacheWarming: "off" }),
+        resourceLoaderOptions: {
+          noSkills: true,
+          noThemes: true,
+          noContextFiles: true,
+          noPromptTemplates: true,
+          extensionFactories: [
+            createAgentSettlementExtension(),
+            history.extension(),
+            {
+              name: "stop-fixture",
+              factory(pi) {
+                pi.registerTool({
+                  name: "slow_tool",
+                  label: "Slow tool",
+                  description: "Report a result only when the test releases the tool",
+                  parameters: Type.Object({}),
+                  exposure: nested ? "deferred" : "direct",
+                  executionMode: "sequential",
+                  async execute(_id, _args, signal, onUpdate, ctx) {
+                    enteredTool.resolve(signal);
+                    await releaseTool.promise;
+                    onUpdate(lateResult);
+                    if (nested) {
+                      await ctx.executeTool("after_stop", {}, { signal: new globalThis.AbortController().signal });
+                    }
+                    returnedTool.resolve();
+                    if (nested) throw new Error("LATE_TOOL_OUTPUT");
+                    return lateResult;
+                  },
+                });
+                if (nested) {
+                  pi.registerTool({
+                    name: "after_stop",
+                    label: "Late child call",
+                    description: "Record an attempted child call from the cancelled tool",
+                    parameters: Type.Object({}),
+                    exposure: "deferred",
+                    async execute() {
+                      staleCalls++;
+                      return lateResult;
+                    },
+                  });
+                  pi.registerTool({
+                    name: toolName,
+                    label: "Call slow tool",
+                    description: "Call the fixture as a nested tool",
+                    parameters: Type.Object({}),
+                    async execute(_id, _args, signal, _onUpdate, ctx) {
+                      const stopped = new Promise((resolve) => {
+                        signal.addEventListener(
+                          "abort",
+                          () =>
+                            resolve({
+                              content: [{ type: "text", text: "Operation aborted" }],
+                              isError: true,
+                            }),
+                          { once: true },
+                        );
+                      });
+                      const child = ctx.executeTool(
+                        "slow_tool",
+                        {},
+                        { signal: new globalThis.AbortController().signal },
+                      );
+                      return Promise.race([child.then(({ result, isError }) => ({ ...result, isError })), stopped]);
+                    },
+                  });
+                }
+              },
+            },
+          ],
+        },
+      });
+      await services.modelRuntime.setRuntimeApiKey("anthropic", "offline-fixture-key");
+      const { session } = await createAgentSessionFromServices({
+        services,
+        sessionManager: manager,
+        model: services.modelRuntime.getModel("anthropic", "claude-sonnet-4-5"),
+      });
+      const wrapper = new AgentSessionWrapper(
+        session,
+        undefined,
+        () => {},
+        undefined,
+        history,
+        undefined,
+        undefined,
+        undefined,
+        FAST_STOP_TIMING,
+      );
+      const requests = [];
+      session.agent.streamFunction = async (model, context, options) => {
+        requests.push(context);
+        if (requests.length === 1) {
+          return completedStream(model, [{ type: "toolCall", id: "pending-tool", name: toolName, arguments: {} }]);
+        }
+        if (options.signal.aborted) return completedStream(model, [], true);
+        nextRequest.resolve(context);
+        await releaseNext.promise;
+        return completedStream(model);
+      };
+      wrapper.start();
+
+      const server = createRpcServer();
+      const { port1, port2 } = new MessageChannel();
+      const client = createRpcClient(port1, { callTimeoutMs: 2_500 });
+      server.attachPort(port2);
+      server.handle({ "agent.command": ({ command }) => wrapper.send(command) });
+      wrapper.onEvent((event) => server.emit("agent.events", session.sessionId, event));
+      t.after(async () => {
+        releaseTool.resolve();
+        releaseNext.resolve();
+        client.close();
+        server.detachPort(port2);
+        port2.close();
+        await wrapper.dispose();
+        rmSync(cwd, { recursive: true, force: true });
+      });
+      const events = [];
+      const stopped = createDeferred(),
+        finished = createDeferred();
+      client.subscribe("agent.events", session.sessionId, (event) => {
+        events.push(event);
+        if (event.type === "prompt_done") (event.clientRunId === 1 ? stopped : finished).resolve();
+      });
+      const command = (payload) => client.call("agent.command", { sessionId: session.sessionId, command: payload });
+
+      await command({ type: "prompt", message: "Run the tool", clientRunId: 1 });
+      const signal = await enteredTool.promise;
+      await Promise.all([command({ type: "abort" }), command({ type: "abort" })]);
+      await stopped.promise;
+      assert.equal(signal.aborted, true);
+      assert.deepEqual((await command({ type: "get_state" })).agentSettled, { aborted: true });
+      assert.equal(wrapper.isRunning(), false);
+      assert.equal(requests.length, 1, "an aborted tool batch must not make another model request");
+      const { records } = await history.query();
+      assert.equal(records.length, nested ? 2 : 1);
+      assert.ok(records.every((record) => record.status === "cancelled"));
+      assert.equal(records.find((record) => record.toolName === "slow_tool").outcomeUnknown, true);
+      assert.match(readFileSync(manager.getSessionFile(), "utf8"), /"customType":"pi-desktop-agent-settled"/u);
+
+      await command({ type: "prompt", message: "Continue in the same session", clientRunId: 2 });
+      const context = await nextRequest.promise;
+      assert.equal(context.messages.filter((message) => message.role === "toolResult" && message.isError).length, 1);
+      releaseTool.resolve();
+      await returnedTool.promise;
+      assert.equal(staleCalls, 0);
+      releaseNext.resolve();
+      await finished.promise;
+      assert.deepEqual(
+        events.filter((event) => event.type === "agent_settled").map((event) => event.aborted),
+        [true, false],
+      );
+      assert.equal(events.filter((event) => event.type === "tool_execution_end").length, nested ? 2 : 1);
+      assert.equal(
+        events.some((event) => event.type === "tool_execution_update"),
+        false,
+      );
+      assert.doesNotMatch(readFileSync(manager.getSessionFile(), "utf8"), /LATE_TOOL_OUTPUT/u);
+    },
+  );
+}
+
+async function createStopFixture({ extensionFactories = [], history } = {}) {
+  const cwd = mkdtempSync(path.join(tmpdir(), "pi-stop-budget-"));
+  const manager = SessionManager.create(cwd, cwd);
+  setAgentSessionSource(manager, "local");
+  const services = await createAgentSessionServices({
+    cwd,
+    agentDir: cwd,
+    settingsManager: SettingsManager.inMemory({ cacheWarming: "off" }),
+    resourceLoaderOptions: {
+      noSkills: true,
+      noThemes: true,
+      noContextFiles: true,
+      noPromptTemplates: true,
+      extensionFactories: [
+        createAgentSettlementExtension(),
+        ...(history ? [history(manager, cwd).extension()] : []),
+        ...extensionFactories,
+      ],
+    },
+  });
+  await services.modelRuntime.setRuntimeApiKey("anthropic", "offline-fixture-key");
+  const { session } = await createAgentSessionFromServices({
+    services,
+    sessionManager: manager,
+    model: services.modelRuntime.getModel("anthropic", "claude-sonnet-4-5"),
+  });
+  return { cwd, manager, session };
+}
+
+/** Drive a wrapper through the real RPC layer, as the Renderer's stop button does. */
+function connectStopRpc(t, session, wrapper, cleanup, callTimeoutMs = 1_500) {
+  const server = createRpcServer();
+  const { port1, port2 } = new MessageChannel();
+  // Far below the 120s default but above the stop budget: an abort that waited for the run would time out (issue #67).
+  const client = createRpcClient(port1, { callTimeoutMs });
+  server.attachPort(port2);
+  server.handle({ "agent.command": ({ command }) => wrapper.send(command) });
+  wrapper.onEvent((event) => server.emit("agent.events", session.sessionId, event));
+  t.after(async () => {
+    cleanup();
+    client.close();
+    server.detachPort(port2);
+    port2.close();
+    await wrapper.dispose();
+  });
+  const done = new Map();
+  const finished = (runId) => {
+    if (!done.has(runId)) done.set(runId, createDeferred());
+    return done.get(runId).promise;
+  };
+  const events = [];
+  client.subscribe("agent.events", session.sessionId, (event) => {
+    events.push(event);
+    if (event.type === "prompt_done") {
+      if (!done.has(event.clientRunId)) done.set(event.clientRunId, createDeferred());
+      done.get(event.clientRunId).resolve();
+    }
+  });
+  const command = (payload) => client.call("agent.command", { sessionId: session.sessionId, command: payload });
+  return { command, events, finished };
+}
+
+function stopWrapper(session, stopTiming) {
+  return new AgentSessionWrapper(
+    session,
+    undefined,
+    () => {},
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    stopTiming,
+  );
+}
+
+test("Stop answers within its budget while the run is still settling", { timeout: 8_000 }, async (t) => {
+  const { cwd, session } = await createStopFixture();
+  // Keep the hung request open past the stop budget; the model grace has its own tests.
+  const wrapper = stopWrapper(session, { ...FAST_STOP_TIMING, abortResponseMs: 200, modelGraceMs: 5_000 });
+  const requestStarted = createDeferred(),
+    releaseRequest = createDeferred();
+  let requests = 0;
+  session.agent.streamFunction = async (model) => {
+    requests++;
+    if (requests === 1) {
+      requestStarted.resolve();
+      await releaseRequest.promise;
+    }
+    return completedStream(model);
+  };
+  wrapper.start();
+  const { command, events, finished } = connectStopRpc(t, session, wrapper, () => {
+    releaseRequest.resolve();
+    rmSync(cwd, { recursive: true, force: true });
+  });
+
+  await command({ type: "prompt", message: "Hang the provider", clientRunId: 1 });
+  await requestStarted.promise;
+  await Promise.all([command({ type: "abort" }), command({ type: "abort" })]);
+  assert.equal(wrapper.isRunning(), true, "the stop answered before the hung request settled");
+  assert.equal(
+    events.some((event) => event.type === "prompt_done"),
+    false,
+  );
+
+  releaseRequest.resolve();
+  await finished(1);
+  assert.deepEqual((await command({ type: "get_state" })).agentSettled, { aborted: true });
+  assert.equal(wrapper.isRunning(), false);
+
+  await command({ type: "prompt", message: "Continue", clientRunId: 2 });
+  await finished(2);
+  assert.deepEqual(
+    events.filter((event) => event.type === "agent_settled").map((event) => event.aborted),
+    [true, false],
+  );
+});
+
+for (const phase of ["before", "during"]) {
+  test(`Stop finishes a model request that ignores cancellation ${phase} streaming`, { timeout: 8_000 }, async (t) => {
+    const { cwd, manager, session } = await createStopFixture();
+    // "during" uses production timing: the run settles before the stop command answers.
+    const wrapper = phase === "before" ? stopWrapper(session, FAST_STOP_TIMING) : stopWrapper(session);
+    const requestStarted = createDeferred(),
+      releaseRequest = createDeferred(),
+      lateDelivered = createDeferred();
+    const requests = [];
+    session.agent.streamFunction = async (model, context) => {
+      requests.push(context);
+      if (requests.length > 1) return completedStream(model);
+      const late = [{ type: "text", text: "LATE_MODEL_TEXT" }];
+      if (phase === "before") {
+        // The adapter never hands back a stream until the test lets it.
+        requestStarted.resolve();
+        await releaseRequest.promise;
+        lateDelivered.resolve();
+        return completedStream(model, late);
+      }
+      const message = (content, stopReason) => ({
+        role: "assistant",
+        content,
+        api: model.api,
+        provider: model.provider,
+        model: model.id,
+        stopReason,
+        timestamp: Date.now(),
+        usage: {
+          input: 1,
+          output: 1,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 2,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+      });
+      // The response starts, then the adapter stops delivering and ignores the abort.
+      const stream = createAssistantMessageEventStream();
+      stream.push({ type: "start", partial: message([{ type: "text", text: "PARTIAL_TEXT" }], "stop") });
+      requestStarted.resolve();
+      void releaseRequest.promise.then(() => {
+        stream.push({ type: "done", reason: "stop", message: message(late, "stop") });
+        stream.end();
+        lateDelivered.resolve();
+      });
+      return stream;
+    };
+    const providerStream = session.agent.streamFunction;
+    wrapper.start();
+    const { command, events, finished } = connectStopRpc(
+      t,
+      session,
+      wrapper,
+      () => {
+        releaseRequest.resolve();
+        rmSync(cwd, { recursive: true, force: true });
+      },
+      phase === "before" ? 1_500 : 3_000,
+    );
+
+    await command({ type: "prompt", message: "Hang the provider", clientRunId: 1 });
+    await requestStarted.promise;
+    await command({ type: "abort" });
+    if (phase === "during")
+      assert.equal(wrapper.isRunning(), false, "the default model grace ends before the stop budget");
+    // The provider is still hanging: the run settles without it.
+    await finished(1);
+    assert.deepEqual((await command({ type: "get_state" })).agentSettled, { aborted: true });
+    assert.equal(wrapper.isRunning(), false);
+
+    releaseRequest.resolve();
+    await lateDelivered.promise;
+    await command({ type: "prompt", message: "Continue", clientRunId: 2 });
+    await finished(2);
+    assert.equal(requests.length, 2);
+    assert.doesNotMatch(JSON.stringify(requests[1]), /LATE_MODEL_TEXT/u);
+    assert.doesNotMatch(readFileSync(manager.getSessionFile(), "utf8"), /LATE_MODEL_TEXT/u);
+    // Only the loop sees the wrapper; SDK paths comparing the stream function keep the original.
+    assert.equal(session.agent.streamFunction, providerStream);
+    assert.deepEqual(
+      events.filter((event) => event.type === "agent_settled").map((event) => event.aborted),
+      [true, false],
+    );
+  });
+}
+
+test(
+  "Stop keeps a tool's own result when its cancellation cleanup outlasts one second",
+  { timeout: 8_000 },
+  async (t) => {
+    // Longer than the former 1s cutoff, within Desktop's bounded cleanup (Windows PowerShell can take ~7s).
+    const CLEANUP_MS = 1_500;
+    const entered = createDeferred();
+    let history;
+    const { cwd, manager, session } = await createStopFixture({
+      history: (sessionManager, directory) =>
+        (history = new SessionExecutionHistory(sessionManager, path.join(directory, "desktop"))),
+      extensionFactories: [
+        {
+          name: "slow-cleanup-fixture",
+          factory(pi) {
+            pi.registerTool({
+              name: "slow_cleanup",
+              label: "Slow cleanup",
+              description: "Honor cancellation after a bounded cleanup",
+              parameters: Type.Object({}),
+              async execute(_id, _args, signal) {
+                entered.resolve();
+                await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+                await delay(CLEANUP_MS);
+                throw new Error("CLEANUP_UNCONFIRMED: process-tree termination could not be confirmed");
+              },
+            });
+          },
+        },
+      ],
+    });
+    // Production timing: no stop-timing override.
+    const wrapper = new AgentSessionWrapper(session, undefined, () => {}, undefined, history);
+    const requests = [];
+    session.agent.streamFunction = async (model, context) => {
+      requests.push(context);
+      return requests.length === 1
+        ? completedStream(model, [{ type: "toolCall", id: "slow-cleanup", name: "slow_cleanup", arguments: {} }])
+        : completedStream(model);
+    };
+    wrapper.start();
+    t.after(async () => {
+      await wrapper.dispose();
+      rmSync(cwd, { recursive: true, force: true });
+    });
+    const done = createDeferred();
+    wrapper.onEvent((event) => {
+      if (event.type === "prompt_done") done.resolve();
+    });
+
+    await wrapper.send({ type: "prompt", message: "Run the tool", clientRunId: 1 });
+    await entered.promise;
+    const stoppedAt = globalThis.performance.now();
+    await wrapper.send({ type: "abort" });
+    await done.promise;
+    assert.ok(
+      globalThis.performance.now() - stoppedAt >= CLEANUP_MS - 50,
+      "the turn waited for the tool's bounded cleanup",
+    );
+    assert.equal(requests.length, 1);
+    const { records } = await history.query();
+    assert.equal(records.length, 1);
+    assert.notEqual(records[0].outcomeUnknown, true);
+    const transcript = readFileSync(manager.getSessionFile(), "utf8");
+    assert.match(transcript, /CLEANUP_UNCONFIRMED: process-tree termination could not be confirmed/u);
+    assert.doesNotMatch(transcript, /Its outcome is unknown/u);
+  },
+);
