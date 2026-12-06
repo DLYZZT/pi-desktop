@@ -14,10 +14,6 @@ export function initializeMcpService(server: Pick<RpcServer, "emit">): McpServic
   });
   return service;
 }
-export function getMcpService(): McpService {
-  if (!service) throw new Error("MCP service is not initialized");
-  return service;
-}
 export function peekMcpService(): McpService | undefined {
   return service;
 }

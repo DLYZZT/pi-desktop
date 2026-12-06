@@ -36,17 +36,16 @@ function noticeSnapshot(
   previous?: NoticeSnapshot,
 ): NoticeSnapshot {
   const errors = settings.drainErrors();
-  if (reportGlobalError && errors.some((error) => error.scope === "global"))
+  const globalFailed = errors.some((error) => error.scope === "global");
+  const projectFailed = errors.some((error) => error.scope === "project");
+  if (reportGlobalError && globalFailed)
     throw new RpcError({ code: "INTERNAL", message: "Global Pi notice settings could not be read" });
   // Like SDK reload, retain each scope's last good values on a parse/read error.
   // A denied project is never loaded, so it cannot carry its old overrides into this view.
-  const saved =
-    (errors.some((error) => error.scope === "global") ? previous?.global : undefined) ??
-    settings.getGlobalSettings().notices;
+  const saved = (globalFailed ? previous?.global : undefined) ?? settings.getGlobalSettings().notices;
   const overrides =
-    (errors.some((error) => error.scope === "project") && settings.isProjectTrusted()
-      ? previous?.project
-      : undefined) ?? settings.getProjectSettings().notices;
+    (projectFailed && settings.isProjectTrusted() ? previous?.project : undefined) ??
+    settings.getProjectSettings().notices;
   const global = {} as NoticePreferences,
     project: Partial<NoticePreferences> = {};
   for (const key of noticeKeys) {
@@ -60,7 +59,7 @@ function noticeSnapshot(
     status: {
       global,
       project,
-      ...(errors.some((error) => error.scope === "project") ? { projectLoadFailed: true as const } : {}),
+      ...(projectFailed ? { projectLoadFailed: true as const } : {}),
       effective: Object.fromEntries(
         noticeKeys.map((key) => [
           key,

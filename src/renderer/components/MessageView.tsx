@@ -166,7 +166,7 @@ function UserMessageView({
 }) {
   const { t } = useI18n();
   const { isDark } = useTheme();
-  const { copied, copy } = useCopyFeedback();
+  const { copied, label: copyLabel, copy } = useCopyFeedback();
 
   const content =
     typeof message.content === "string"
@@ -350,7 +350,7 @@ function UserMessageView({
                 <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
               </svg>
             )}
-            {copied ? t("copied", "Copied") : t("chatCopy", "Copy")}
+            <span aria-live="polite">{copyLabel}</span>
           </button>
         </div>
         {(canFork || canNavigate) && (
@@ -602,7 +602,7 @@ function AssistantMessageView({
     .filter(({ block }) => !isEmptyThinkingBlock(block, { isStreaming }) && !isEmptyTextBlock(block, { isStreaming }));
   const blocks = blockItems.map(({ block }) => block);
   const { t } = useI18n();
-  const { copied, copy } = useCopyFeedback();
+  const { copied, label: copyLabel, copy } = useCopyFeedback();
   const streamStartRef = useRef<number | null>(null);
   const [tps, setTps] = useState<number | null>(null);
   const blockItemsRef = useRef(blockItems);
@@ -858,7 +858,7 @@ function AssistantMessageView({
                 <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
               </svg>
             )}
-            {copied ? t("copied", "Copied") : t("chatCopy", "Copy")}
+            <span aria-live="polite">{copyLabel}</span>
           </button>
         )}
         {time && !isStreaming && (
@@ -1786,8 +1786,7 @@ function CustomMessageView({
   const isHiddenDisplay = message.display === false;
   const [contentExpanded, setContentExpanded] = useState(!isHiddenDisplay);
   const [detailsExpanded, setDetailsExpanded] = useState(false);
-  const { t } = useI18n();
-  const { copied, copy } = useCopyFeedback();
+  const { copied, label: copyLabel, copy } = useCopyFeedback();
   const text = getMessageText(message.content);
   const images = getMessageImages(message.content);
   const hasDetails = message.details !== undefined;
@@ -1917,7 +1916,7 @@ function CustomMessageView({
                 fontSize: scaledChatFont(11),
               }}
             >
-              {copied ? t("copied", "Copied") : t("chatCopy", "Copy")}
+              <span aria-live="polite">{copyLabel}</span>
             </button>
           ) : null}
           {(hasDetails || isHiddenDisplay) && (

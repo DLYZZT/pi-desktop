@@ -281,8 +281,7 @@ export function useSessionHistory({
       } catch (cause) {
         failTrace();
         if (!ownsView()) return null;
-        const message = cause instanceof Error ? cause.message : String(cause);
-        if (hasRpcCode(cause, "NOT_FOUND") || message.includes("not found") || message.includes("NOT_FOUND")) {
+        if (hasRpcCode(cause, "NOT_FOUND")) {
           if (showLoading) resetHistory(false);
           return null;
         }
@@ -394,8 +393,7 @@ export function useSessionHistory({
         outcome = "discarded";
         return;
       }
-      const message = cause instanceof Error ? cause.message : String(cause);
-      if (hasRpcCode(cause, "STALE_CURSOR") || message.includes("STALE_CURSOR")) {
+      if (hasRpcCode(cause, "STALE_CURSOR")) {
         outcome = "stale-reset";
         await loadSession(sid, false, false, true);
       } else {

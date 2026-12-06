@@ -61,9 +61,9 @@ export function TerminalDock({ pane, visible, expanded, onToggleExpanded, onPane
   const [ownershipState, setOwnershipState] = useState<"controlled-elsewhere" | "controller-lost" | null>(null);
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [subscriptionsReady, setSubscriptionsReady] = useState(false);
   const [frameSubscriptionReady, setFrameSubscriptionReady] = useState(false);
   const [statusSubscriptionReady, setStatusSubscriptionReady] = useState(false);
+  const subscriptionsReady = frameSubscriptionReady && statusSubscriptionReady;
   const [dimensions, setDimensions] = useState({ cols: 0, rows: 0 });
   const [following, setFollowing] = useState(true);
   const [copied, setCopied] = useState(false);
@@ -443,10 +443,6 @@ export function TerminalDock({ pane, visible, expanded, onToggleExpanded, onPane
       disposed = true;
     };
   }, [handleTerminalStatus, t]);
-
-  useEffect(() => {
-    setSubscriptionsReady(frameSubscriptionReady && statusSubscriptionReady);
-  }, [frameSubscriptionReady, statusSubscriptionReady]);
 
   useEffect(
     () => () => {

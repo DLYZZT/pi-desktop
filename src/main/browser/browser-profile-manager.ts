@@ -164,13 +164,6 @@ export class BrowserProfileManager {
     return created;
   }
 
-  getProfileIdForSession(target: Session): string | undefined {
-    for (const [profileId, session] of this.sessions) {
-      if (session === target) return profileId;
-    }
-    return undefined;
-  }
-
   getPartition(profileId: string): string {
     return partitionForProfile(this.get(profileId), this.launchId);
   }

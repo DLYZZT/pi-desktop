@@ -35,6 +35,7 @@ import {
 } from "./api";
 import type { TelegramFileAttachment, TelegramMessageEntity, TelegramUpdate, TelegramUser } from "./protocol-types";
 import { TELEGRAM_RICH_SAFE_LIMIT, TelegramRichMessageBuilder } from "./rich-renderer";
+import { abortableDelay } from "../../../../shared/abortable-delay.ts";
 
 const POLL_TIMEOUT_SECONDS = 30;
 const MAX_RETRY_DELAY_MS = 30_000;
@@ -159,19 +160,6 @@ class TelegramTurnOutput implements AdapterTurnOutput {
     await this.tail;
     this.queueReaction("👎");
   }
-}
-
-function delay(ms: number, signal: AbortSignal): Promise<void> {
-  if (signal.aborted) return Promise.resolve();
-  return new Promise((resolve) => {
-    const finish = () => {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", finish);
-      resolve();
-    };
-    const timer = setTimeout(finish, ms);
-    signal.addEventListener("abort", finish, { once: true });
-  });
 }
 
 function isFatalTelegramError(error: unknown): boolean {
@@ -347,7 +335,7 @@ export class TelegramAdapter implements ChannelAdapter {
   private readonly pendingMedia = new Map<string, TelegramUpdate>();
 
   constructor(
-    private readonly sleep: (ms: number, signal: AbortSignal) => Promise<void> = delay,
+    private readonly sleep: (ms: number, signal: AbortSignal) => Promise<unknown> = abortableDelay,
     private readonly draftIntervalMs = DEFAULT_DRAFT_INTERVAL_MS,
     private readonly turnTimers: TurnTimers = globalThis,
   ) {}

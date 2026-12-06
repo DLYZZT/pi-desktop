@@ -11,6 +11,7 @@ import { splitChannelText } from "../../outbound-renderer";
 import { safeChannelError } from "../../redaction";
 import {
   WEIXIN_DEFAULT_BASE_URL,
+  WeixinSessionExpiredError,
   bodyFromWeixinMessage,
   getTypingTicket,
   getUpdates,
@@ -22,6 +23,8 @@ import {
 } from "./api";
 import { downloadWeixinAttachments, sendWeixinAttachment } from "./media";
 import { WeixinMessageType, type WeixinMessage } from "./protocol-types";
+import { abortableDelay } from "../../../../shared/abortable-delay.ts";
+export { abortableDelay as delay };
 
 type ActiveLogin = {
   sessionKey: string;
@@ -33,24 +36,6 @@ type ActiveLogin = {
 };
 
 const LOGIN_TTL_MS = 5 * 60_000;
-const STALE_TOKEN_CODE = -14;
-
-export function delay(ms: number, signal: AbortSignal): Promise<void> {
-  if (signal.aborted) return Promise.resolve();
-  return new Promise((resolve) => {
-    let settled = false;
-    const finish = (): void => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    };
-    const onAbort = (): void => finish();
-    const timer = setTimeout(finish, ms);
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
-}
 
 function loginEvent(
   sessionKey: string,
@@ -73,7 +58,7 @@ export class WeixinAdapter implements ChannelAdapter {
   private readonly typingTickets = new Map<string, string>();
   private readonly pendingMedia = new Map<string, WeixinMessage>();
 
-  constructor(private readonly sleep: (ms: number, signal: AbortSignal) => Promise<void> = delay) {}
+  constructor(private readonly sleep: (ms: number, signal: AbortSignal) => Promise<unknown> = abortableDelay) {}
 
   async start(context: AdapterStartContext): Promise<void> {
     const { account, secret, signal, state, onInbound, onStatus, log } = context;
@@ -98,9 +83,6 @@ export class WeixinAdapter implements ChannelAdapter {
           });
           if (signal.aborted) break;
           if ((response.ret && response.ret !== 0) || (response.errcode && response.errcode !== 0)) {
-            if (response.ret === STALE_TOKEN_CODE || response.errcode === STALE_TOKEN_CODE) {
-              throw new Error("微信登录凭证已失效，请重新扫码登录");
-            }
             throw new Error(`Weixin getUpdates failed: ${response.errmsg ?? response.errcode ?? response.ret}`);
           }
           failures = 0;
@@ -147,8 +129,8 @@ export class WeixinAdapter implements ChannelAdapter {
           }
         } catch (error) {
           if (signal.aborted) break;
+          if (error instanceof WeixinSessionExpiredError) throw error;
           const message = safeChannelError(error);
-          if (message.includes("凭证已失效")) throw error;
           failures += 1;
           onStatus({
             state: "reconnecting",

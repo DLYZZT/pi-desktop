@@ -182,10 +182,6 @@ export class ToolchainRuntime {
     return true;
   }
 
-  peekSnapshot(): ToolchainSnapshot | null {
-    return this.snapshot ? structuredClone(this.snapshot) : null;
-  }
-
   getSnapshot(): ToolchainSnapshot {
     if (!this.snapshot) {
       throw new ToolchainError({ code: "TOOLCHAIN_INTERNAL", message: "Toolchain snapshot is not initialized" });

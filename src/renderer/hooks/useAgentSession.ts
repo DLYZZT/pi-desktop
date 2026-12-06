@@ -27,6 +27,7 @@ import { useSessionHistory } from "./useSessionHistory";
 import { useChatViewport } from "./useChatViewport";
 import { useSessionExtensionUi } from "./useSessionExtensionUi";
 import { abortableDelay } from "@/lib/abortable-delay";
+import { copyText } from "@/lib/clipboard";
 import { LatestRequestGate } from "@/lib/latest-request-gate";
 import type { SessionPresentationStore } from "@/lib/session-presentation-store";
 import { useSessionPresentation } from "./useSessionPresentation";
@@ -1087,7 +1088,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
                 error: t("noAssistantMessageToCopy", "No assistant message to copy"),
               });
             }
-            await navigator.clipboard.writeText(textToCopy);
+            try {
+              await copyText(textToCopy);
+            } catch {
+              return complete({ handled: true, error: t("copyFailed", "Copy failed") });
+            }
             return complete({
               handled: true,
               message: t("copiedLastAssistantMessage", "Copied last assistant message"),

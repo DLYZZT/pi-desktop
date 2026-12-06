@@ -8,6 +8,7 @@ import type { WindowsManagedProcessReaperRecord } from "../../contract/processes
 import type { WindowsManagedProcessHelperDescriptor } from "../../shared/windows-managed-process-helper";
 import { callMain } from "../parent-rpc";
 import { getManagedProcessOwnerIdentity } from "./owner-identity";
+import { deferred, type Deferred } from "./deferred";
 import {
   WINDOWS_HELPER_KIND,
   WindowsHelperFrameDecoder,
@@ -27,16 +28,6 @@ type HelperSettings = {
   containmentCapability?: { backend?: string; ready?: boolean };
   windowsHelper?: WindowsManagedProcessHelperDescriptor;
 };
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: Error) => void;
-  const promise = new Promise<T>((ok, fail) => {
-    resolve = ok;
-    reject = fail;
-  });
-  return { promise, resolve, reject };
-}
 
 async function bounded<T>(promise: Promise<T>, label: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -81,7 +72,7 @@ export class WindowsByteProcessChild extends EventEmitter {
   private helper: ChildProcessWithoutNullStreams | null = null;
   private readonly decoder = new WindowsHelperFrameDecoder();
   private readonly pending = new Map<number, WindowsHelperFrame[]>();
-  private readonly waiters = new Map<number, ReturnType<typeof deferred<WindowsHelperFrame>>>();
+  private readonly waiters = new Map<number, Deferred<WindowsHelperFrame>>();
   private sendSequence = 1;
   private reaper: WindowsManagedProcessReaperRecord | null = null;
   private cleanExit = false;

@@ -1,3 +1,5 @@
+import { normalizeFilePathSlashes } from "./file-paths.ts";
+
 export interface LocalFileReference {
   name: string;
   path: string;
@@ -14,7 +16,7 @@ export function isAbsoluteLocalFilePath(value: string): boolean {
 
 export function normalizeLocalFilePath(value: string): string | null {
   if (!isAbsoluteLocalFilePath(value)) return null;
-  const slashed = value.replace(/\\/g, "/");
+  const slashed = normalizeFilePathSlashes(value);
   const isDrive = /^[a-zA-Z]:\//.test(slashed);
   const isUnc = slashed.startsWith("//") && !isDrive;
   const rootPrefix = isDrive ? `${slashed.slice(0, 2)}/` : isUnc ? "//" : "/";

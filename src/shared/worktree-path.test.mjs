@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 const execFileAsync = promisify(execFile);
 
 import {
+  listWorktrees,
   normalizeWorktreePathForComparison,
   removeWorktree,
   resolveProject,
@@ -43,10 +44,20 @@ test("comparison helpers work without a process global, as in the sandboxed rend
   );
 });
 
-test("POSIX worktree paths normalize separators without changing case", () => {
+test("POSIX worktree paths trim trailing slashes without changing case or backslashes", () => {
   assert.equal(worktreePathsEqual("/Users/Dev/Repo/", "/Users/Dev/Repo", "darwin"), true);
   assert.equal(worktreePathsEqual("/Users/Dev/Repo", "/users/dev/repo", "darwin"), false);
   assert.equal(normalizeWorktreePathForComparison("/", "linux"), "/");
+  // A backslash is an ordinary file-name character on POSIX.
+  assert.equal(
+    worktreePathsEqual("/repo-worktrees/variants\\feature", "/repo-worktrees/variants/feature", "darwin"),
+    false,
+  );
+  assert.equal(
+    worktreePathsEqual("/repo-worktrees/variants\\feature", "/repo-worktrees/variants/feature", "linux"),
+    false,
+  );
+  assert.equal(worktreePathsEqual("/repo-worktrees/variants\\feature", "/repo-worktrees/variants/feature", ""), false);
 });
 
 test("git dir and common dir comparisons share the same Windows canonical rules", () => {
@@ -54,41 +65,144 @@ test("git dir and common dir comparisons share the same Windows canonical rules"
   assert.equal(worktreePathsEqual("C:\\repo\\.git\\worktrees\\feature", "c:/repo/.git", "win32"), false);
 });
 
-test("worktree removal matches alternate separators and passes Git its canonical path", async (t) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "pi-worktree-path-"));
-  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-  const main = path.join(directory, "repo");
-  const linked = `${main}-worktrees${path.sep}feature`;
-  fs.mkdirSync(main, { recursive: true });
-  fs.mkdirSync(linked, { recursive: true });
+test(
+  "removing a POSIX checkout with trailing whitespace preserves its sibling and both branches",
+  {
+    skip: process.platform === "win32",
+  },
+  async (t) => {
+    const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pi-worktree-spaces-")));
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    const main = path.join(directory, "main");
+    const plain = path.join(directory, "checkout");
+    const padded = plain + " ";
+    const multiline = path.join(directory, "line\nbreak");
+    fs.mkdirSync(main);
+    const git = (...args) =>
+      execFileAsync("git", [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "-c",
+        "core.hooksPath=" + path.join(directory, "no-hooks"),
+        "-C",
+        main,
+        ...args,
+      ]);
+    await git("init", "-b", "main");
+    await git("commit", "--allow-empty", "--no-gpg-sign", "-m", "Initial checkout");
+    await git("worktree", "add", "-b", "plain", plain);
+    await git("worktree", "add", "-b", "padded", padded);
+    await git("worktree", "add", "-b", "multiline", multiline);
 
-  const calls = [];
-  const restore = setGitCommandRunner({
-    async run(cwd, args) {
-      calls.push({ cwd, args });
-      if (args[0] === "worktree" && args[1] === "list") {
-        return {
-          stdout: [
-            `worktree ${main}`,
-            "HEAD 0000000000000000000000000000000000000000",
-            "branch refs/heads/main",
-            "",
-            `worktree ${linked}`,
-            "HEAD 1111111111111111111111111111111111111111",
-            "branch refs/heads/feature",
-            "",
-          ].join("\n"),
-        };
-      }
-      return { stdout: "" };
-    },
-  });
-  t.after(restore);
+    const listed = new Map((await listWorktrees(main)).map((tree) => [tree.branch, tree.path]));
+    const paddedInfo = await resolveProject(padded);
+    await removeWorktree(main, padded);
+    assert.ok(fs.existsSync(plain), "the sibling checkout must stay on disk");
+    assert.equal(fs.existsSync(padded), false);
+    await assert.rejects(removeWorktree(main, padded), /Not a worktree/);
+    assert.deepEqual(
+      listed,
+      new Map([
+        ["main", main],
+        ["plain", plain],
+        ["padded", padded],
+        ["multiline", multiline],
+      ]),
+    );
+    assert.equal((await resolveProject(main)).projectRoot, main);
+    assert.deepEqual(paddedInfo, { projectRoot: main, branch: "padded", isWorktree: true, isTopLevel: true });
+    assert.equal((await resolveProject(multiline)).branch, "multiline");
+    assert.equal((await resolveProject(multiline)).isTopLevel, true);
+    for (const branch of ["plain", "padded"]) await git("show-ref", "--verify", "refs/heads/" + branch);
+  },
+);
 
-  await removeWorktree(main, linked.replaceAll(path.sep, path.sep === "/" ? "\\" : "/"));
+test(
+  "worktree removal matches alternate separators and passes Git its canonical path",
+  { skip: process.platform !== "win32" },
+  async (t) => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "pi-worktree-path-"));
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    const main = path.join(directory, "repo");
+    const linked = `${main}-worktrees${path.sep}feature`;
+    fs.mkdirSync(main, { recursive: true });
+    fs.mkdirSync(linked, { recursive: true });
 
-  assert.deepEqual(calls.at(-1)?.args, ["worktree", "remove", linked]);
-});
+    const calls = [];
+    const restore = setGitCommandRunner({
+      async run(cwd, args) {
+        calls.push({ cwd, args });
+        if (args[0] === "worktree" && args[1] === "list") {
+          return {
+            stdout: [
+              `worktree ${main}`,
+              "HEAD 0000000000000000000000000000000000000000",
+              "branch refs/heads/main",
+              "",
+              `worktree ${linked}`,
+              "HEAD 1111111111111111111111111111111111111111",
+              "branch refs/heads/feature",
+              "",
+            ].join("\0"),
+          };
+        }
+        return { stdout: "" };
+      },
+    });
+    t.after(restore);
+
+    await removeWorktree(main, linked.replaceAll(path.sep, path.sep === "/" ? "\\" : "/"));
+
+    assert.deepEqual(calls.at(-1)?.args, ["worktree", "remove", linked]);
+  },
+);
+
+test(
+  "POSIX worktree removal never confuses a literal backslash name with a nested directory",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "pi-worktree-backslash-"));
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    const main = path.join(directory, "repo");
+    const nested = path.join(`${main}-worktrees`, "variants", "feature");
+    const literal = path.join(`${main}-worktrees`, "variants\\feature");
+    for (const dir of [main, nested, literal]) fs.mkdirSync(dir, { recursive: true });
+
+    const calls = [];
+    const restore = setGitCommandRunner({
+      async run(cwd, args) {
+        calls.push({ cwd, args });
+        if (args[0] === "worktree" && args[1] === "list") {
+          // The nested worktree is listed first, so a separator-insensitive
+          // match would pick it for the literal path.
+          return {
+            stdout: [
+              `worktree ${main}`,
+              "branch refs/heads/main",
+              "",
+              `worktree ${nested}`,
+              "branch refs/heads/qa-nested",
+              "",
+              `worktree ${literal}`,
+              "branch refs/heads/qa-literal",
+              "",
+            ].join("\0"),
+          };
+        }
+        return { stdout: "" };
+      },
+    });
+    t.after(restore);
+
+    await removeWorktree(main, literal);
+    assert.deepEqual(calls.at(-1)?.args, ["worktree", "remove", literal]);
+
+    await removeWorktree(main, nested);
+    assert.deepEqual(calls.at(-1)?.args, ["worktree", "remove", nested]);
+  },
+);
 
 test("resolveProject returns the same git-reported projectRoot for main and linked worktree toplevels", async (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "pi-project-root-"));

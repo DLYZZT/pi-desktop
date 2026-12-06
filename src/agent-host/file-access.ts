@@ -1,12 +1,12 @@
 import { readdirSync } from "fs";
 import { homedir } from "os";
 import path from "path";
+import { normalizeFilePathSlashes } from "../shared/file-paths.ts";
 import {
   allowedRootsCacheTtlMs,
   getAdditionalAllowedRoots,
   getAllowedRootsCache,
   getAllowedRootsGeneration,
-  normalizeSlashes,
   setAllowedRootsCacheIfCurrent,
 } from "../shared/allowed-roots";
 import { listAllSessions } from "./session-reader";
@@ -44,17 +44,17 @@ async function scanAllowedFileRoots(): Promise<Set<string>> {
   const sessions = await listAllSessions();
   const roots = new Set<string>();
   for (const s of sessions) {
-    if (s.cwd) roots.add(normalizeSlashes(s.cwd));
+    if (s.cwd) roots.add(normalizeFilePathSlashes(s.cwd));
     // The project root (main repo shared by all worktrees) is browsable too —
     // the project dropdown lists it even when only worktrees have sessions.
-    if (s.projectRoot) roots.add(normalizeSlashes(s.projectRoot));
+    if (s.projectRoot) roots.add(normalizeFilePathSlashes(s.projectRoot));
   }
 
   // Also allow ~/pi-cwd-* directories created by the default-cwd endpoint.
   try {
     for (const name of readdirSync(homedir())) {
       if (/^pi-cwd-\d{8}$/.test(name)) {
-        roots.add(normalizeSlashes(path.join(homedir(), name)));
+        roots.add(normalizeFilePathSlashes(path.join(homedir(), name)));
       }
     }
   } catch {

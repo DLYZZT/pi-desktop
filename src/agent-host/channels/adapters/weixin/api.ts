@@ -7,12 +7,42 @@ import type {
   WeixinUpdatesResponse,
   WeixinUploadUrlResponse,
 } from "./protocol-types";
+import { combineAbortSignal } from "../../request-signal.ts";
 
 export const WEIXIN_DEFAULT_BASE_URL = "https://ilinkai.weixin.qq.com";
 export const WEIXIN_CHANNEL_VERSION = "2.4.6";
 const WEIXIN_APP_ID = "bot";
 const WEIXIN_CLIENT_VERSION = (2 << 16) | (4 << 8) | 6;
 const DEFAULT_TIMEOUT_MS = 15_000;
+const STALE_TOKEN_CODE = -14;
+
+export class WeixinSessionExpiredError extends Error {
+  constructor() {
+    super("微信登录凭证已失效，请重新扫码登录");
+    this.name = "WeixinSessionExpiredError";
+  }
+}
+
+function hasExpiredSessionCode(body: unknown): boolean {
+  return (
+    typeof body === "object" &&
+    body !== null &&
+    (("ret" in body && body.ret === STALE_TOKEN_CODE) || ("errcode" in body && body.errcode === STALE_TOKEN_CODE))
+  );
+}
+
+function httpResponseError(status: number, text: string): Error {
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    // Some authentication gateways return a plain-text explanation.
+  }
+  if (hasExpiredSessionCode(body) || ((status === 401 || status === 403) && text.includes("凭证已失效"))) {
+    return new WeixinSessionExpiredError();
+  }
+  return new Error(`Weixin API ${status}: ${text.slice(0, 160)}`);
+}
 
 function commonHeaders(): Record<string, string> {
   return {
@@ -49,27 +79,6 @@ function baseInfo(): Record<string, unknown> {
   };
 }
 
-function combineAbortSignal(
-  signal: AbortSignal | undefined,
-  timeoutMs: number,
-): {
-  signal: AbortSignal;
-  cleanup: () => void;
-} {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const onAbort = () => controller.abort();
-  if (signal?.aborted) controller.abort();
-  else signal?.addEventListener("abort", onAbort, { once: true });
-  return {
-    signal: controller.signal,
-    cleanup: () => {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", onAbort);
-    },
-  };
-}
-
 async function requestText(params: {
   baseUrl: string;
   endpoint: string;
@@ -93,7 +102,7 @@ async function requestText(params: {
       signal,
     });
     const text = await response.text();
-    if (!response.ok) throw new Error(`Weixin API ${response.status}: ${text.slice(0, 160)}`);
+    if (!response.ok) throw httpResponseError(response.status, text);
     return text;
   } finally {
     cleanup();
@@ -141,7 +150,7 @@ export async function getUpdates(params: {
   signal: AbortSignal;
 }): Promise<WeixinUpdatesResponse> {
   try {
-    return await requestJson<WeixinUpdatesResponse>({
+    const updates = await requestJson<WeixinUpdatesResponse>({
       baseUrl: params.baseUrl,
       endpoint: "ilink/bot/getupdates",
       method: "POST",
@@ -150,6 +159,8 @@ export async function getUpdates(params: {
       timeoutMs: params.timeoutMs,
       signal: params.signal,
     });
+    if (hasExpiredSessionCode(updates)) throw new WeixinSessionExpiredError();
+    return updates;
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {
       return { ret: 0, msgs: [], get_updates_buf: params.cursor };

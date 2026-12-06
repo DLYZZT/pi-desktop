@@ -394,6 +394,57 @@ async function mountRuntime(t, initial, overrides = {}) {
   };
 }
 
+test("/copy uses the legacy clipboard when needed and reports a refused copy", async (t) => {
+  const fixture = await mountRuntime(t, runtimeDetail({ running: false }));
+  const oldNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: {} });
+  t.after(() => {
+    if (oldNavigator) Object.defineProperty(globalThis, "navigator", oldNavigator);
+    else delete globalThis.navigator;
+  });
+  let selected,
+    written,
+    inserted = 0,
+    removed = 0,
+    allowed = true;
+  Object.assign(globalThis.document, {
+    createElement: () => ({
+      style: {},
+      select() {
+        selected = this.value;
+      },
+      remove() {
+        removed++;
+      },
+    }),
+    body: {
+      appendChild() {
+        inserted++;
+      },
+    },
+    execCommand(command) {
+      assert.equal(command, "copy");
+      if (allowed) written = selected;
+      return allowed;
+    },
+  });
+  async function copy(text) {
+    testApi.queueCommand("get_last_assistant_text", { text });
+    let result;
+    await act(async () => {
+      result = await fixture.current.handleBuiltinSlashCommand("/copy");
+    });
+    return result;
+  }
+  assert.equal((await copy("first reply")).message, "Copied last assistant message");
+  assert.equal(written, "first reply");
+  allowed = false;
+  assert.equal((await copy("second reply")).error, "Copy failed");
+  assert.equal(written, "first reply");
+  assert.equal(inserted, 2);
+  assert.equal(removed, 2);
+});
+
 test("an initial running snapshot arriving after prompt_done cannot resurrect the turn", async (t) => {
   const initial = createDeferred();
   const fixture = await mountRuntime(t, initial.promise);

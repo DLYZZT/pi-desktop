@@ -118,10 +118,6 @@ export class HostManager {
     if (this.child && this.status === "ready") this.postHerdrSnapshot("herdr:runtime:changed");
   }
 
-  getHerdrAckRevision(): number {
-    return this.herdrAckRevision;
-  }
-
   start(): void {
     if (this.child) return;
     this.spawn();

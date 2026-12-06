@@ -13,7 +13,8 @@ export const FILE_SUGGESTION_RETURN_LIMIT = 50;
 export const FILE_SUGGESTION_SEARCH_TIMEOUT_MS = 2_000;
 export const FILE_SUGGESTION_SEARCH_MAX_BUFFER = 2 * 1024 * 1024;
 
-const IGNORED_NAMES = new Set([
+/** Directory entries skipped by both @-suggestions and the file explorer. */
+export const IGNORED_NAMES: ReadonlySet<string> = new Set([
   "node_modules",
   ".git",
   ".next",

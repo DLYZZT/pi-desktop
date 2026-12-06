@@ -1,3 +1,5 @@
+import { normalizeFilePathSlashes } from "./file-paths.ts";
+
 // Process-local roots that should be browsable in addition to roots derived
 // from persisted sessions. The Agent Host owns this state for its lifetime.
 export type AllowedRootsCache = { roots: Set<string>; expiresAt: number };
@@ -39,7 +41,7 @@ export function setAllowedRootsCacheIfCurrent(cache: AllowedRootsCache, generati
 
 export function allowFileRoot(root: string): void {
   if (!root) return;
-  const normalizedRoot = normalizeSlashes(root);
+  const normalizedRoot = normalizeFilePathSlashes(root);
   const additionalRoots = getAdditionalAllowedRoots();
   const added = !additionalRoots.has(normalizedRoot);
   additionalRoots.add(normalizedRoot);

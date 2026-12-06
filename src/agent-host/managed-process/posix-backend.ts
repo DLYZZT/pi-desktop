@@ -15,20 +15,9 @@ import type {
   StartedContainment,
 } from "./backend.ts";
 import type { ManagedProcessWorkerEvent, ManagedProcessWorkerRequest } from "./protocol.ts";
+import { deferred, withTimeout } from "./deferred.ts";
 
 const WORKER_START_TIMEOUT_MS = 10_000;
-
-type Deferred = { promise: Promise<void>; resolve: () => void; reject: (error: Error) => void };
-
-function deferred(): Deferred {
-  let resolve!: () => void;
-  let reject!: (error: Error) => void;
-  const promise = new Promise<void>((ok, fail) => {
-    resolve = ok;
-    reject = fail;
-  });
-  return { promise, resolve, reject };
-}
 
 function cleanEnvironment(context: ToolExecutionContext, processId: string, runId: string): NodeJS.ProcessEnv {
   const environment: NodeJS.ProcessEnv = {};
@@ -40,23 +29,6 @@ function cleanEnvironment(context: ToolExecutionContext, processId: string, runI
   environment.PI_DESKTOP_MANAGED_PROCESS_ID = processId;
   environment.PI_DESKTOP_MANAGED_RUN_ID = runId;
   return environment;
-}
-
-function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(message)), timeoutMs);
-    timer.unref();
-    promise.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (error) => {
-        clearTimeout(timer);
-        reject(error);
-      },
-    );
-  });
 }
 
 export interface PosixManagedProcessBackendOptions {

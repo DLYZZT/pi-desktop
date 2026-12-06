@@ -148,11 +148,9 @@ export function readSessionSnapshot(
       message: "The source history has changed. Choose the folder again to copy the current history.",
     });
   }
-  return SessionManager.inMemory(
-    typeof header.cwd === "string" && header.cwd ? header.cwd : path.dirname(filePath),
-    undefined,
-    entries,
-  );
+  // Normalize the in-memory header. Nullish legacy values retain their existing resume fallback.
+  if (header.cwd != null && typeof header.cwd !== "string") header.cwd = "";
+  return SessionManager.inMemory(header.cwd || path.dirname(filePath), undefined, entries);
 }
 
 /** This probe never alters permissions or repairs JSONL; the actual writer still handles races. */

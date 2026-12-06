@@ -3,6 +3,7 @@ import path from "node:path";
 import type { ManagedComponentId, ToolCapabilityId, ToolProvider } from "../../shared/toolchains/types";
 import { normalizePathEntries, normalizeToolPath, toolPathComparisonKey } from "./candidate-normalizer.ts";
 import { defaultProbeExecutor, type ProbeExecutor } from "./process-runner.ts";
+import { envValue } from "../../shared/node/env-value.ts";
 
 const MAX_ENUMERATED_CHILDREN = 64;
 const MAX_SEEDS = 320;
@@ -113,12 +114,6 @@ const WINDOWS_TOOL_NAMES: ReadonlyArray<readonly [ToolCapabilityId, readonly str
 
 function platformPath(platform: NodeJS.Platform): typeof path.win32 | typeof path.posix {
   return platform === "win32" ? path.win32 : path.posix;
-}
-
-function envValue(env: NodeJS.ProcessEnv, key: string, platform: NodeJS.Platform): string | undefined {
-  if (platform !== "win32") return env[key];
-  const match = Object.keys(env).find((candidate) => candidate.toLowerCase() === key.toLowerCase());
-  return match ? env[match] : undefined;
 }
 
 function executableCapability(filePath: string, platform: NodeJS.Platform): ToolCapabilityId | undefined {

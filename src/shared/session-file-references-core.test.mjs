@@ -17,3 +17,10 @@ test("file references match exact nested, encoded, Windows, and line-suffixed pa
   assert.equal(isFilePathReferencedByEntries("/tmp/my file", entries), false);
   assert.equal(isFilePathReferencedByEntries("/tmp/my file.tsx", entries), false);
 });
+
+test("POSIX references preserve literal backslashes in names", () => {
+  const literal = "/workspace/variants\\feature/marker.txt";
+  const entries = [{ type: "message", content: "See " + literal }];
+  assert.equal(isFilePathReferencedByEntries(literal, entries), true);
+  assert.equal(isFilePathReferencedByEntries("/workspace/variants/feature/marker.txt", entries), false);
+});

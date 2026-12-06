@@ -48,6 +48,10 @@ test("serialized local file references parse back into structured queue segments
 });
 
 test("path containment uses component boundaries and Windows case folding", () => {
+  const literal = "/workspace/variants\\feature/report.txt";
+  assert.equal(fileUrlToLocalPath(localFilePathToUrl(literal)), literal);
+  assert.equal(isLocalFilePathWithin(literal, "/workspace/variants\\feature"), true);
+  assert.equal(isLocalFilePathWithin(literal, "/workspace/variants/feature"), false);
   assert.equal(isLocalFilePathWithin("/repo/a.txt", "/repo"), true);
   assert.equal(isLocalFilePathWithin("/repo-secret/a.txt", "/repo"), false);
   assert.equal(isLocalFilePathWithin("c:\\WORK\\a.txt", "C:/work"), true);

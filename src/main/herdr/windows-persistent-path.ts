@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import path from "node:path";
 import { promisify } from "node:util";
+import { envValue } from "../../shared/node/env-value.ts";
 
 const execFileAsync = promisify(execFile);
 const REGISTRY_PATH_KEYS = [
@@ -21,11 +22,6 @@ const MAX_REGISTRY_PATH_BYTES = 16 * 1024;
 const MAX_PATH_ENTRY_LENGTH = 4_096;
 const MAX_PATH_ENTRIES = 256;
 
-function envValue(env: NodeJS.ProcessEnv, name: string): string | undefined {
-  const key = Object.keys(env).find((candidate) => candidate.toLowerCase() === name.toLowerCase());
-  return key ? env[key] : undefined;
-}
-
 export function parseWindowsRegistryPath(output: string): string | undefined {
   for (const line of output.split(/\r?\n/u)) {
     const match = line.match(/^\s*Path\s+REG_(?:EXPAND_)?SZ\s+(.+)\s*$/iu);
@@ -42,7 +38,7 @@ export function expandWindowsPathEntry(entry: string, env: NodeJS.ProcessEnv): s
       invalid = true;
       return "";
     }
-    const value = envValue(env, variable);
+    const value = envValue(env, variable, "win32");
     if (!value || value.includes("%") || /[\0\r\n]/u.test(value)) {
       invalid = true;
       return "";
@@ -61,7 +57,7 @@ export function expandWindowsPathEntry(entry: string, env: NodeJS.ProcessEnv): s
 }
 
 async function queryRegistryPath(key: string, env: NodeJS.ProcessEnv): Promise<string> {
-  const systemRoot = envValue(env, "SystemRoot") ?? envValue(env, "WINDIR");
+  const systemRoot = envValue(env, "SystemRoot", "win32") ?? envValue(env, "WINDIR", "win32");
   if (!systemRoot || !path.win32.isAbsolute(systemRoot) || /[\0\r\n]/u.test(systemRoot)) return "";
   const executable = path.win32.join(systemRoot, "System32", "reg.exe");
   const { stdout } = await execFileAsync(executable, ["query", key, "/v", "Path", "/reg:64"], {

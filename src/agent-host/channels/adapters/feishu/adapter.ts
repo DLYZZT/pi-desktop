@@ -34,6 +34,7 @@ import {
   FeishuRichMessageBuilder,
   type FeishuCard,
 } from "./rich-renderer";
+import { abortableDelay } from "../../../../shared/abortable-delay.ts";
 
 const FEISHU_TEXT_LIMIT = 20_000;
 const DEFAULT_CARD_UPDATE_INTERVAL_MS = 400;
@@ -71,25 +72,9 @@ export function feishuReconnectDelay(retryCount: number, random = Math.random): 
   return Math.min(FEISHU_RECONNECT_MAX_DELAY_MS, base + jitter);
 }
 
-function waitForReconnect(ms: number, signal: AbortSignal): Promise<void> {
-  if (signal.aborted) return Promise.resolve();
-  return new Promise((resolve) => {
-    let settled = false;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      signal.removeEventListener("abort", finish);
-      resolve();
-    };
-    const timer = setTimeout(finish, ms);
-    signal.addEventListener("abort", finish, { once: true });
-  });
-}
-
 type FeishuRuntimeOptions = {
   random?: () => number;
-  sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+  sleep?: (ms: number, signal: AbortSignal) => Promise<unknown>;
   now?: () => number;
   turnTimers?: Pick<typeof globalThis, "setTimeout" | "clearTimeout">;
 };
@@ -483,7 +468,7 @@ export class FeishuAdapter implements ChannelAdapter {
     let retryCount = 0;
     let outerFailures = 0;
     const now = this.runtimeOptions.now ?? Date.now;
-    const sleep = this.runtimeOptions.sleep ?? waitForReconnect;
+    const sleep = this.runtimeOptions.sleep ?? abortableDelay;
     const onAbort = () => finishConnection?.();
     signal.addEventListener("abort", onAbort, { once: true });
     onStatus({ state: "starting", connected: false, lastStartAt: Date.now(), retryCount: 0, lastError: undefined });

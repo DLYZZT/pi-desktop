@@ -2,6 +2,8 @@ import { useState, useRef, useCallback, useEffect } from "react";
 import { call } from "@/lib/api-client";
 import { useI18n } from "@/i18n";
 import type { SessionInfo } from "@/lib/types";
+import { worktreePathsEqual } from "@shared/worktree-path";
+import { isAbsoluteLocalFilePath } from "@shared/file-url";
 import { getRecentProjects } from "@/hooks/useSidebarWorkspace";
 import { abbreviateHomePath } from "@/lib/display-path";
 import { PathLabel, AnimatedDropdown, useDeferredFocus } from "./WorkspaceDropdown";
@@ -34,7 +36,7 @@ export function ProjectPicker({
   const customPathInputRef = useRef<HTMLInputElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const commitCustomPath = useCallback(async () => {
-    const path = customPathValue.trim();
+    const path = isAbsoluteLocalFilePath(customPathValue) ? customPathValue : customPathValue.trim();
     if (!path || customPathValidating) return;
 
     setCustomPathValidating(true);
@@ -223,7 +225,7 @@ export function ProjectPicker({
                 background: "var(--bg)",
                 border: "none",
                 borderBottom: "1px solid var(--border)",
-                color: project === selectedProject ? "var(--text)" : "var(--text-muted)",
+                color: worktreePathsEqual(project, selectedProject) ? "var(--text)" : "var(--text-muted)",
                 cursor: "pointer",
                 textAlign: "left",
                 fontSize: 11,
@@ -234,7 +236,7 @@ export function ProjectPicker({
               }}
               title={project}
             >
-              {project === selectedProject && (
+              {worktreePathsEqual(project, selectedProject) && (
                 <svg
                   width="10"
                   height="10"

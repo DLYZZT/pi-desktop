@@ -191,10 +191,6 @@ export class HerdrManagedServerSupervisor {
     return this.state;
   }
 
-  getTarget(): HerdrManagedServerTarget | null {
-    return this.target ? { ...this.target } : null;
-  }
-
   async ensureRunning(target: HerdrManagedServerTarget): Promise<void> {
     if (sameTarget(this.target, target) && this.child && this.state === "running") return;
     if (this.target || this.child || this.restartTimer) await this.stop();

@@ -171,20 +171,22 @@ export async function buildSessionInfoFromManager(
   const headerTime = Date.parse(header.timestamp);
   const created = Number.isNaN(headerTime) ? header.timestamp : new Date(headerTime).toISOString();
   const modified = lastActivityTime === undefined ? created : new Date(lastActivityTime).toISOString();
-  const project = header.cwd && options.resolveProjectInfo !== false ? await resolveProject(header.cwd) : undefined;
+  // A hand-written or foreign header may omit cwd; SessionInfo.cwd is always a string, as in Pi's own listAll.
+  const cwd = typeof header.cwd === "string" ? header.cwd : "";
+  const project = cwd && options.resolveProjectInfo !== false ? await resolveProject(cwd) : undefined;
   const parentSessionId = header.parentSession ? findCachedSessionId(header.parentSession) : undefined;
 
   return {
     path: filePath,
     id: header.id,
-    cwd: header.cwd,
+    cwd,
     name: manager.getSessionName(),
     created,
     modified,
     messageCount,
     firstMessage: firstMessage || "(no messages)",
     ...(parentSessionId ? { parentSessionId } : {}),
-    projectRoot: project?.projectRoot ?? header.cwd,
+    projectRoot: project?.projectRoot ?? cwd,
     ...(project?.isWorktree && project.branch ? { worktreeBranch: project.branch } : {}),
   };
 }

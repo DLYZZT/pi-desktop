@@ -34,6 +34,12 @@ function kindFromMime(mime: string | undefined): OutboundAttachment["kind"] {
   return "file";
 }
 
+export function outboundAttachmentForPath(filePath: string): OutboundAttachment {
+  const name = path.basename(filePath);
+  const mime = MIME_BY_EXTENSION[path.extname(name).toLowerCase()];
+  return { kind: kindFromMime(mime), path: filePath, name, ...(mime ? { mime } : {}) };
+}
+
 function isInside(candidate: string, root: string): boolean {
   const relative = path.relative(root, candidate);
   return relative === "" || (!relative.startsWith(`..${path.sep}`) && relative !== ".." && !path.isAbsolute(relative));
@@ -63,15 +69,9 @@ export async function collectOutboundFiles(params: {
       continue;
     }
     seen.add(canonical);
-    const name = path.basename(canonical);
-    const mime = MIME_BY_EXTENSION[path.extname(name).toLowerCase()];
-    attachments.push({
-      kind: kindFromMime(mime),
-      path: canonical,
-      name,
-      ...(mime ? { mime } : {}),
-    });
-    replacements.set(match[0], `📎 ${label || name}`);
+    const attachment = outboundAttachmentForPath(canonical);
+    attachments.push(attachment);
+    replacements.set(match[0], `📎 ${label || attachment.name}`);
   }
   let text = params.finalText;
   for (const [source, replacement] of replacements) text = text.replaceAll(source, replacement);

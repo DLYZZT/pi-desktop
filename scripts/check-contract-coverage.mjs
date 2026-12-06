@@ -153,21 +153,6 @@ export function extractFunctionChannels(name, source, functionNames) {
   return channels;
 }
 
-export function extractStringSet(name, source, variableName) {
-  const file = sourceFile(name, source);
-  let values = [];
-  visitTree(file, (node) => {
-    if (!ts.isVariableDeclaration(node) || !ts.isIdentifier(node.name) || node.name.text !== variableName) return;
-    if (!node.initializer) return;
-    const initializer = unwrapExpression(node.initializer);
-    if (!ts.isNewExpression(initializer) || initializer.expression.getText(file) !== "Set") return;
-    const array = initializer.arguments?.[0];
-    if (!array || !ts.isArrayLiteralExpression(array)) return;
-    values = array.elements.flatMap((element) => (ts.isStringLiteral(element) ? [element.text] : []));
-  });
-  return values;
-}
-
 function methodComparisonValue(node) {
   if (!ts.isBinaryExpression(node)) return undefined;
   if (
@@ -248,7 +233,12 @@ export function analyzeContractCoverage(sources) {
     .filter(({ functionName }) => functionName === "trustedOn")
     .map(({ channel }) => channel);
   const browserRpcMethods = extractInterfaceProperties("browser.ts", sources.browser, "BrowserHostRpc");
-  const browserMethodSet = extractStringSet("browser.ts", sources.browser, "BROWSER_HOST_METHODS");
+  const browserMethodSet = extractTypedObjectProperties(
+    "browser.ts",
+    sources.browser,
+    "BROWSER_HOST_METHOD_PERMISSION",
+    "BrowserHostMethodPermissions",
+  );
   const browserDispatch = extractBrowserDispatchMethods("browser-service.ts", sources.browserService);
   const browserBridgeMethods = bridgeContract.filter((method) => method.startsWith("browser"));
   const browserPreloadMethods = bridgeImplementation.filter((method) => method.startsWith("browser"));

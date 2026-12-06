@@ -7,6 +7,7 @@ import type {
   TelegramUpdate,
   TelegramUser,
 } from "./protocol-types";
+import { combineAbortSignal } from "../../request-signal.ts";
 
 export const TELEGRAM_DEFAULT_BASE_URL = "https://api.telegram.org";
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -28,24 +29,6 @@ export class TelegramApiError extends Error {
     this.retryAfter = parameters?.retry_after;
     this.migrateToChatId = parameters?.migrate_to_chat_id;
   }
-}
-
-function combineAbortSignal(
-  signal: AbortSignal | undefined,
-  timeoutMs: number,
-): { signal: AbortSignal; cleanup: () => void } {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const onAbort = () => controller.abort();
-  if (signal?.aborted) controller.abort();
-  else signal?.addEventListener("abort", onAbort, { once: true });
-  return {
-    signal: controller.signal,
-    cleanup: () => {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", onAbort);
-    },
-  };
 }
 
 export async function telegramRequest<T>(params: {

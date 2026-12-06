@@ -14,25 +14,8 @@ import {
 } from "../../shared/file-types";
 import { assertPathAllowed } from "../path-authorization";
 import { readTextPreview } from "../text-preview";
-import { FileSuggestionRequestError, fileSuggestionService } from "../file-suggestions";
+import { FileSuggestionRequestError, IGNORED_NAMES, fileSuggestionService } from "../file-suggestions";
 import type { createFileWatchService } from "../file-watch";
-
-const IGNORED_NAMES = new Set([
-  "node_modules",
-  ".git",
-  ".next",
-  "dist",
-  "build",
-  "__pycache__",
-  ".turbo",
-  ".cache",
-  "coverage",
-  ".pytest_cache",
-  ".mypy_cache",
-  "target",
-  "vendor",
-  ".DS_Store",
-]);
 
 function fileWatchLeaseKey(filePath: string, watchId?: string): string {
   if (typeof filePath !== "string" || !filePath)

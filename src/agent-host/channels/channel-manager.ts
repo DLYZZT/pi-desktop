@@ -26,7 +26,8 @@ import { PiSessionBridge } from "./pi-session-bridge";
 import { evaluateInboundPolicy } from "./policy";
 import { fingerprintSecret, safeChannelError } from "./redaction";
 import { ChannelStateStore } from "./state-store";
-import type { AdapterTurnOutput, ChannelSecret, OutboundAttachment, StagedInboundAttachment } from "./types";
+import { outboundAttachmentForPath } from "./outbound-files.ts";
+import type { AdapterTurnOutput, ChannelSecret, StagedInboundAttachment } from "./types";
 import { resolveSessionPath } from "../session-reader";
 import { sessionIndex } from "../session-index";
 
@@ -88,40 +89,6 @@ function bindingId(envelope: InboundEnvelope): string {
 
 function workspaceSegment(value: string): string {
   return createHash("sha256").update(value).digest("hex").slice(0, 20);
-}
-
-function outboundAttachment(filePath: string): OutboundAttachment {
-  const extension = path.extname(filePath).toLowerCase();
-  const mime =
-    (
-      {
-        ".jpg": "image/jpeg",
-        ".jpeg": "image/jpeg",
-        ".png": "image/png",
-        ".gif": "image/gif",
-        ".webp": "image/webp",
-        ".ogg": "audio/ogg",
-        ".opus": "audio/ogg",
-        ".mp3": "audio/mpeg",
-        ".m4a": "audio/mp4",
-        ".wav": "audio/wav",
-        ".silk": "audio/silk",
-        ".mp4": "video/mp4",
-        ".pdf": "application/pdf",
-        ".txt": "text/plain",
-        ".md": "text/markdown",
-        ".json": "application/json",
-        ".zip": "application/zip",
-      } as Record<string, string>
-    )[extension] ?? undefined;
-  const kind = mime?.startsWith("image/")
-    ? "image"
-    : mime?.startsWith("audio/")
-      ? "voice"
-      : mime?.startsWith("video/")
-        ? "video"
-        : "file";
-  return { kind, path: filePath, name: path.basename(filePath), ...(mime ? { mime } : {}) };
 }
 
 export class ChannelManager {
@@ -1029,7 +996,7 @@ export class ChannelManager {
               ...(account.channel === "feishu" && envelope.providerContext?.replyToMessageId
                 ? { replyToMessageId: envelope.providerContext.replyToMessageId }
                 : {}),
-              attachments: generatedFiles.map(outboundAttachment),
+              attachments: generatedFiles.map((file) => outboundAttachmentForPath(file)),
               text: "",
               runId: envelope.id,
             });

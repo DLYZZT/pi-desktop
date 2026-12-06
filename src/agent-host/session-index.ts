@@ -1,8 +1,13 @@
 import { opendir, stat } from "node:fs/promises";
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { getSessionContentSnapshot } from "./session-content-cache.ts";
+import {
+  fingerprint,
+  fingerprintsEqual,
+  getSessionContentSnapshot,
+  type Fingerprint,
+} from "./session-content-cache.ts";
 import { directoryForkWorkspaceRoot } from "./desktop-data-root.ts";
 import { readSessionFileHeader } from "./session-readonly.ts";
 import type { SessionInfo } from "../shared/types";
@@ -10,13 +15,6 @@ import { buildSessionInfoFromManager } from "./session-reader";
 import { getProjectCacheRevision, resolveProject } from "../shared/worktree";
 
 const PROJECT_VIEW_TTL_MS = 60_000;
-
-interface Fingerprint {
-  size: number;
-  mtimeMs: number;
-  ctimeMs: number;
-  ino: number;
-}
 
 interface IndexRecord {
   filePath: string;
@@ -32,20 +30,6 @@ export interface SessionIndexMetrics {
   filesReused: number;
   invalidFiles: number;
   totalMs: number;
-}
-
-function fingerprint(filePath: string): Fingerprint {
-  const stat = statSync(filePath);
-  return { size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs, ino: stat.ino };
-}
-
-function sameFingerprint(left: Fingerprint, right: Fingerprint): boolean {
-  return (
-    left.size === right.size &&
-    left.mtimeMs === right.mtimeMs &&
-    left.ctimeMs === right.ctimeMs &&
-    left.ino === right.ino
-  );
 }
 
 function discoverSessionFiles(root: string): string[] {
@@ -181,7 +165,7 @@ export class SessionIndex {
           cachePath: false,
         });
         const after = fingerprint(filePath);
-        if (!sameFingerprint(before, after)) {
+        if (!fingerprintsEqual(before, after)) {
           if (attempt === 0) continue;
           throw new Error("session changed during index parse");
         }
@@ -196,7 +180,7 @@ export class SessionIndex {
         if (attempt === 0) {
           try {
             const after = fingerprint(filePath);
-            if (!sameFingerprint(before, after)) continue;
+            if (!fingerprintsEqual(before, after)) continue;
           } catch {
             // File disappeared; the invalid record is removed on the next discovery pass.
           }
@@ -239,7 +223,7 @@ export class SessionIndex {
           continue;
         }
         const existing = this.byPath.get(filePath);
-        if (existing && sameFingerprint(existing.fingerprint, currentFingerprint)) {
+        if (existing && fingerprintsEqual(existing.fingerprint, currentFingerprint)) {
           filesReused += 1;
           if (!existing.valid) invalidFiles += 1;
           continue;
@@ -284,7 +268,7 @@ export class SessionIndex {
       return null;
     }
     const existing = this.byPath.get(resolved);
-    if (existing && sameFingerprint(existing.fingerprint, currentFingerprint)) return existing.info;
+    if (existing && fingerprintsEqual(existing.fingerprint, currentFingerprint)) return existing.info;
     const startedAt = performance.now();
     const record = await this.parsePath(resolved, currentFingerprint, true);
     if (this.sessionsRoot() !== root || this.indexedRoot !== root) return null;

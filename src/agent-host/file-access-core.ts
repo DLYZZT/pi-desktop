@@ -1,11 +1,7 @@
 import { realpathSync } from "fs";
 import path from "path";
-
-const WINDOWS_ABSOLUTE_RE = /^[a-zA-Z]:[\\/]/;
-
-export function isWindowsAbsolutePath(filePath: string): boolean {
-  return WINDOWS_ABSOLUTE_RE.test(filePath) || filePath.startsWith("\\\\") || filePath.startsWith("//");
-}
+import { isWindowsAbsolutePath } from "../shared/file-paths.ts";
+export { isWindowsAbsolutePath };
 
 /**
  * Resolve the nearest existing ancestor so a symlink cannot be hidden behind
@@ -36,10 +32,20 @@ export function canonicalPath(filePath: string, useWindowsRules: boolean): strin
 }
 
 export function isFilePathAllowed(target: string, allowedRoots: ReadonlySet<string>): boolean {
+  // Resolve the target once per rule set instead of once per root.
+  const canonicalTargets = new Map<boolean, string>();
+  const canonicalTarget = (useWindowsRules: boolean): string => {
+    let resolved = canonicalTargets.get(useWindowsRules);
+    if (resolved === undefined) {
+      resolved = canonicalPath(target, useWindowsRules);
+      canonicalTargets.set(useWindowsRules, resolved);
+    }
+    return resolved;
+  };
   for (const root of allowedRoots) {
     const useWindowsRules = isWindowsAbsolutePath(target) || isWindowsAbsolutePath(root);
     const separator = useWindowsRules ? "\\" : path.sep;
-    const normalized = canonicalPath(target, useWindowsRules);
+    const normalized = canonicalTarget(useWindowsRules);
     const normalizedRoot = canonicalPath(root, useWindowsRules);
     const comparable = useWindowsRules ? normalized.toLowerCase() : normalized;
     const comparableRoot = useWindowsRules ? normalizedRoot.toLowerCase() : normalizedRoot;

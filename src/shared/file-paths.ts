@@ -1,12 +1,9 @@
-export function normalizeFilePathSlashes(filePath: string): string {
-  if (/^[a-zA-Z]:[\\/]/.test(filePath) || filePath.startsWith("\\\\")) {
-    return filePath.replace(/\\/g, "/");
-  }
-  return filePath;
+export function isWindowsAbsolutePath(filePath: string): boolean {
+  return /^[a-zA-Z]:[\\/]/.test(filePath) || filePath.startsWith("\\\\") || filePath.startsWith("//");
 }
 
-export function encodeFilePathForApi(filePath: string): string {
-  return normalizeFilePathSlashes(filePath).split("/").filter(Boolean).map(encodeURIComponent).join("/");
+export function normalizeFilePathSlashes(filePath: string): string {
+  return isWindowsAbsolutePath(filePath) ? filePath.replace(/\\/g, "/") : filePath;
 }
 
 export function getFileName(filePath: string): string {

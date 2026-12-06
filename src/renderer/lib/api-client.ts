@@ -141,10 +141,6 @@ export async function ensureRpc(): Promise<PiRpc> {
   }
 }
 
-export function getRpc(): PiRpc | null {
-  return rpc;
-}
-
 export async function call<M extends ApiMethod>(
   method: M,
   ...args: ApiParams<M> extends void ? [] | [void] : [ApiParams<M>]

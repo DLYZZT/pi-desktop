@@ -1,3 +1,5 @@
+import { normalizeSlashes } from "./allowed-roots.ts";
+import { isWindowsAbsolutePath, normalizeFilePathSlashes } from "./file-paths.ts";
 import type { SessionEntry } from "./types";
 
 const SESSION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -14,10 +16,6 @@ function safeDecode(value: string): string {
   }
 }
 
-function normalizeSlashes(value: string): string {
-  return value.replace(/\\/g, "/");
-}
-
 function isPathChar(ch: string): boolean {
   return /[A-Za-z0-9._~+%@/\\:-]/.test(ch);
 }
@@ -30,9 +28,12 @@ function hasReferenceBoundaryAfter(text: string, index: number): boolean {
 }
 
 function containsExactPathReference(text: string, filePath: string): boolean {
-  const target = normalizeSlashes(filePath);
+  const target = normalizeFilePathSlashes(filePath);
   const targets = target.startsWith("/") ? [target, `file://${target}`] : [target];
-  const haystacks = new Set([normalizeSlashes(text), normalizeSlashes(safeDecode(text))]);
+  const decoded = safeDecode(text);
+  const haystacks = new Set(
+    isWindowsAbsolutePath(target) ? [normalizeSlashes(text), normalizeSlashes(decoded)] : [text, decoded],
+  );
 
   for (const haystack of haystacks) {
     for (const t of targets) {

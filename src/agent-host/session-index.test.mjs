@@ -65,7 +65,7 @@ function writeSession(id, options = {}) {
       version: 3,
       id,
       timestamp,
-      cwd: projectRoot,
+      ...(options.omitCwd ? {} : { cwd: projectRoot }),
       ...(options.parentSession ? { parentSession: options.parentSession } : {}),
     },
     {
@@ -226,4 +226,18 @@ test("a file appended during parsing is retried before its info is committed", a
   assert.equal(appended, true);
   assert.equal(info.messageCount, 2);
   assert.equal(index.getMetrics().invalidFiles, 0);
+});
+
+test("a header without cwd yields string cwd/projectRoot like Pi's listAll", async (t) => {
+  const filePath = writeSession("missing-cwd", { omitCwd: true, timestamp: "2026-08-09T00:00:00.000Z" });
+  const index = new SessionIndex();
+  t.after(() => {
+    unlinkSync(filePath);
+    index.removePath(filePath);
+  });
+  const info = await index.refreshPath(filePath);
+  assert.equal(info.cwd, "");
+  assert.equal(info.projectRoot, "");
+  const piSession = (await SessionManager.listAll()).find((session) => session.id === "missing-cwd");
+  assert.equal(info.cwd, piSession.cwd);
 });

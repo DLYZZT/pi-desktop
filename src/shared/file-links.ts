@@ -1,3 +1,4 @@
+import { normalizeFilePathSlashes } from "./file-paths.ts";
 import { fileUrlToLocalPath, isLocalFilePathWithin, normalizeLocalFilePath } from "./file-url.ts";
 
 function safeDecode(value: string): string {
@@ -6,13 +7,6 @@ function safeDecode(value: string): string {
   } catch {
     return value;
   }
-}
-
-function normalizeFilePathSlashes(filePath: string): string {
-  if (/^[a-zA-Z]:[\\/]/.test(filePath) || filePath.startsWith("\\\\")) {
-    return filePath.replace(/\\/g, "/");
-  }
-  return filePath;
 }
 
 function stripLineSuffix(filePath: string): string {

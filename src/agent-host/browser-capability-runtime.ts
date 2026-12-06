@@ -1,6 +1,5 @@
+import { BROWSER_PERMISSION_RANK as RANK } from "../contract/browser.ts";
 import type { BrowserCapabilitySnapshot, BrowserPermissionLevel } from "../contract/browser";
-
-const RANK: Record<BrowserPermissionLevel, number> = { none: 0, read: 1, interact: 2, advanced: 3 };
 
 const disabledSnapshot = (): BrowserCapabilitySnapshot => ({
   revision: 0,

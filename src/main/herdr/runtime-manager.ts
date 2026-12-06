@@ -114,6 +114,19 @@ async function isExecutableFile(filePath: string, platform: NodeJS.Platform): Pr
   }
 }
 
+const SAFE_PROBE_TIMEOUT_MESSAGE = "Herdr executable probe timed out.";
+const SAFE_PROBE_LIMIT_MESSAGE = "Herdr executable probe exceeded an output safety limit.";
+
+/** A probe failure whose cause may be shown to the user; other probe errors collapse to a generic message. */
+class HerdrProbeError extends Error {
+  constructor(
+    message: string,
+    readonly safeMessage = `${message}.`,
+  ) {
+    super(message);
+  }
+}
+
 function runProbeCommand(executable: string, args: string[], timeoutMs = PROBE_TIMEOUT_MS): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(executable, args, { shell: false, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
@@ -134,7 +147,7 @@ function runProbeCommand(executable: string, args: string[], timeoutMs = PROBE_T
         } catch {
           /* child already exited */
         }
-        finish(new Error("Herdr probe output exceeded the safety limit"));
+        finish(new HerdrProbeError("Herdr probe output exceeded the safety limit", SAFE_PROBE_LIMIT_MESSAGE));
         return current;
       }
       return Buffer.concat([current, chunk]);
@@ -150,7 +163,7 @@ function runProbeCommand(executable: string, args: string[], timeoutMs = PROBE_T
         } catch {
           /* child already exited */
         }
-        finish(new Error("Herdr probe stderr exceeded the safety limit"));
+        finish(new HerdrProbeError("Herdr probe stderr exceeded the safety limit", SAFE_PROBE_LIMIT_MESSAGE));
       }
     });
     child.once("error", (error) => finish(error));
@@ -166,7 +179,7 @@ function runProbeCommand(executable: string, args: string[], timeoutMs = PROBE_T
       } catch {
         /* child already exited */
       }
-      finish(new Error("Herdr probe timed out"));
+      finish(new HerdrProbeError("Herdr probe timed out", SAFE_PROBE_TIMEOUT_MESSAGE));
     }, timeoutMs);
     timer.unref();
   });
@@ -177,22 +190,23 @@ export async function probeHerdrExecutable(executable: string): Promise<ProbeRes
   const remaining = () => Math.max(1, Math.min(PROBE_TIMEOUT_MS, deadline - Date.now()));
   const versionOutput = await runProbeCommand(executable, ["--version"], remaining());
   const versionMatch = versionOutput.match(/(?:herdr\s+)?v?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)/i);
-  if (!versionMatch) throw new Error("Herdr did not report a valid semantic version");
+  if (!versionMatch) throw new HerdrProbeError("Herdr did not report a valid semantic version");
   const version = versionMatch[1];
 
-  if (Date.now() >= deadline) throw new Error("Herdr probe timed out");
+  if (Date.now() >= deadline) throw new HerdrProbeError("Herdr probe timed out", SAFE_PROBE_TIMEOUT_MESSAGE);
   const schemaOutput = await runProbeCommand(executable, ["api", "schema", "--json"], remaining());
   const normalizedSchema = `${schemaOutput.replace(/\r\n/g, "\n").trimEnd()}\n`;
   let schema: unknown;
   try {
     schema = JSON.parse(normalizedSchema);
   } catch {
-    throw new Error("Herdr returned invalid API schema JSON");
+    throw new HerdrProbeError("Herdr returned invalid API schema JSON");
   }
-  if (!schema || typeof schema !== "object" || Array.isArray(schema)) throw new Error("Herdr API schema is invalid");
+  if (!schema || typeof schema !== "object" || Array.isArray(schema))
+    throw new HerdrProbeError("Herdr API schema is invalid");
   const record = schema as Record<string, unknown>;
   if (!Number.isSafeInteger(record.protocol) || !Number.isSafeInteger(record.schema_version)) {
-    throw new Error("Herdr API schema is missing protocol metadata");
+    throw new HerdrProbeError("Herdr API schema is missing protocol metadata");
   }
   return {
     version,
@@ -203,14 +217,7 @@ export async function probeHerdrExecutable(executable: string): Promise<ProbeRes
 }
 
 function safeProbeMessage(error: unknown): string {
-  const message = error instanceof Error ? error.message : "";
-  if (message.includes("timed out")) return "Herdr executable probe timed out.";
-  if (message.includes("safety limit")) return "Herdr executable probe exceeded an output safety limit.";
-  if (message.includes("semantic version")) return "Herdr did not report a valid semantic version.";
-  if (message.includes("invalid API schema JSON")) return "Herdr returned invalid API schema JSON.";
-  if (message.includes("API schema is invalid")) return "Herdr API schema is invalid.";
-  if (message.includes("missing protocol metadata")) return "Herdr API schema is missing protocol metadata.";
-  return "Herdr executable probe failed.";
+  return error instanceof HerdrProbeError ? error.safeMessage : "Herdr executable probe failed.";
 }
 
 export class HerdrRuntimeManager {

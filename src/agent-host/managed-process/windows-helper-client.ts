@@ -11,6 +11,7 @@ import type {
 } from "../../contract/processes.ts";
 import type { WindowsManagedProcessHelperDescriptor } from "../../shared/windows-managed-process-helper.ts";
 import { evaluateHeartbeatTick } from "../../shared/heartbeat-liveness.ts";
+import { deferred, withTimeout, type Deferred } from "./deferred.ts";
 import type {
   ManagedProcessBackend,
   ManagedProcessBackendEvent,
@@ -35,39 +36,6 @@ const PING_INTERVAL_MS = 15_000;
 const PING_TIMEOUT_MS = 10_000;
 const OUTPUT_FORWARD_RATE_BYTES_PER_SECOND = 128 * 1024;
 const OUTPUT_FORWARD_BURST_BYTES = 64 * 1024;
-
-type Deferred<T> = {
-  promise: Promise<T>;
-  resolve(value: T): void;
-  reject(error: Error): void;
-};
-
-function deferred<T>(): Deferred<T> {
-  let resolve!: (value: T) => void;
-  let reject!: (error: Error) => void;
-  const promise = new Promise<T>((ok, fail) => {
-    resolve = ok;
-    reject = fail;
-  });
-  return { promise, resolve, reject };
-}
-
-function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(message)), timeoutMs);
-    timer.unref();
-    promise.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (error) => {
-        clearTimeout(timer);
-        reject(error);
-      },
-    );
-  });
-}
 
 function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
   return Object.keys(value).sort().join("\0") === [...keys].sort().join("\0");

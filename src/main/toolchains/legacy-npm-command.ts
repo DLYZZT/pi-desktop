@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { envValue } from "../../shared/node/env-value.ts";
 
 const MAX_SETTINGS_BYTES = 1024 * 1024;
 const MAX_COMMAND_PARTS = 16;
@@ -20,7 +21,7 @@ export interface LegacyNpmCommandOptions {
 export function readLegacyNpmCommand(options: LegacyNpmCommandOptions): string[] | undefined {
   const platform = options.platform ?? process.platform;
   const env = options.env ?? process.env;
-  const configuredRoot = environmentValue(env, "PI_CODING_AGENT_DIR", platform);
+  const configuredRoot = envValue(env, "PI_CODING_AGENT_DIR", platform);
   const agentRoot = configuredRoot
     ? expandHome(configuredRoot, options.homeDir, platform)
     : pathFor(platform).join(options.homeDir, ".pi", "agent");
@@ -60,12 +61,6 @@ export function validateLegacyNpmCommand(value: unknown): string[] | undefined {
 
 function pathFor(platform: NodeJS.Platform): typeof path.win32 | typeof path.posix {
   return platform === "win32" ? path.win32 : path.posix;
-}
-
-function environmentValue(env: NodeJS.ProcessEnv, key: string, platform: NodeJS.Platform): string | undefined {
-  if (platform !== "win32") return env[key];
-  const actual = Object.keys(env).find((candidate) => candidate.toLowerCase() === key.toLowerCase());
-  return actual ? env[actual] : undefined;
 }
 
 function expandHome(value: string, homeDir: string, platform: NodeJS.Platform): string {

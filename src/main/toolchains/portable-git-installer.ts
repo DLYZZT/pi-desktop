@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { ProbeExecutor } from "./process-runner.ts";
+import { envValue } from "../../shared/node/env-value.ts";
 
 export type AuthenticodeStatus = "valid" | "invalid" | "unavailable";
 
@@ -11,13 +12,8 @@ export interface PortableGitSfxOptions {
   verifyAuthenticode?: (artifactPath: string) => Promise<AuthenticodeStatus>;
 }
 
-function environmentValue(env: NodeJS.ProcessEnv, name: string): string | undefined {
-  const match = Object.keys(env).find((key) => key.toLowerCase() === name.toLowerCase());
-  return match ? env[match] : undefined;
-}
-
 function findWindowsPowerShell(env: NodeJS.ProcessEnv): string | undefined {
-  const systemRoot = environmentValue(env, "SystemRoot") ?? "C:\\Windows";
+  const systemRoot = envValue(env, "SystemRoot", "win32") ?? "C:\\Windows";
   const candidates = [
     path.win32.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
     path.win32.join(systemRoot, "System32", "pwsh.exe"),

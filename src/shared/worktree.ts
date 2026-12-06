@@ -95,7 +95,7 @@ async function git(cwd: string, args: string[]): Promise<string> {
     // detection in the DELETE route) works regardless of system language.
     env: { ...process.env, LC_ALL: "C" },
   });
-  return stdout.trim();
+  return stdout.replace(process.platform === "win32" ? /\r?\n$/ : /\n$/, "");
 }
 
 async function gitRaw(cwd: string, args: string[]): Promise<string> {
@@ -105,15 +105,6 @@ async function gitRaw(cwd: string, args: string[]): Promise<string> {
     env: { ...process.env, LC_ALL: "C" },
   });
   return stdout;
-}
-
-/** List repository files through the configured Git runtime. */
-export async function listGitFiles(cwd: string): Promise<string[]> {
-  const stdout = await gitRaw(cwd, ["ls-files", "--cached", "--others", "--exclude-standard"]);
-  return stdout
-    .split("\n")
-    .map((line) => line.trim().replace(/\\/g, "/"))
-    .filter(Boolean);
 }
 
 export async function getGitStatus(cwd: string): Promise<GitStatusResult> {
@@ -169,16 +160,13 @@ export async function resolveProject(cwd: string): Promise<ProjectInfo> {
       cache.set(cwd, { info, expiresAt: Date.now() + PROJECT_CACHE_TTL_MS });
       return info;
     }
-    const out = await git(cwd, [
-      "rev-parse",
-      "--path-format=absolute",
-      "--git-common-dir",
-      "--git-dir",
-      "--show-toplevel",
-      "--abbrev-ref",
-      "HEAD",
-    ]);
-    const [commonDir, gitDir, toplevel, ref] = out.split("\n").map((l) => l.trim());
+    const fields = [["--git-common-dir"], ["--git-dir"], ["--show-toplevel"], ["--abbrev-ref", "HEAD"]];
+    const revParse = (args: string[]) => git(cwd, ["rev-parse", "--path-format=absolute", ...args]);
+    const out = await revParse(fields.flat());
+    const lines = out.split(process.platform === "win32" ? /\r?\n/ : "\n");
+    // rev-parse has no NUL-delimited path output. Query separately if a pathname contains a newline.
+    const [commonDir, gitDir, toplevel, ref] =
+      lines.length === fields.length ? lines : await Promise.all(fields.map(revParse));
     // git prints resolved (symlink-free) paths; normalize cwd the same way
     let realCwd = cwd;
     try {
@@ -229,42 +217,16 @@ async function getRepoRoot(cwd: string): Promise<string> {
 }
 
 export async function listWorktrees(cwd: string): Promise<WorktreeInfo[]> {
-  const out = await git(cwd, ["worktree", "list", "--porcelain"]);
+  const out = await gitRaw(cwd, ["worktree", "list", "--porcelain", "-z"]);
   const worktrees: WorktreeInfo[] = [];
-  let current: (Partial<WorktreeInfo> & { prunable?: boolean }) | null = null;
-
-  const flush = () => {
-    if (current?.path) {
-      // Prunable worktrees point at missing/broken gitdirs and cannot be
-      // browsed or selected usefully. Also skip vanished paths even if git has
-      // not marked them prunable yet.
-      if (!current.prunable && existsSync(current.path)) {
-        worktrees.push({
-          path: current.path,
-          branch: current.branch ?? null,
-          isMain: worktrees.length === 0,
-        });
-      }
-    }
-    current = null;
-  };
-
-  for (const line of out.split("\n")) {
-    if (line.startsWith("worktree ")) {
-      flush();
-      current = { path: line.slice("worktree ".length).trim() };
-    } else if (line.startsWith("branch ") && current) {
-      current.branch = line
-        .slice("branch ".length)
-        .trim()
-        .replace(/^refs\/heads\//, "");
-    } else if (line.startsWith("prunable") && current) {
-      current.prunable = true;
-    } else if (line.trim() === "") {
-      flush();
-    }
+  for (const record of out.split("\0\0")) {
+    const [location, ...fields] = record.split("\0");
+    if (!location.startsWith("worktree ")) continue;
+    const path = location.slice("worktree ".length);
+    if (fields.some((field) => field === "prunable" || field.startsWith("prunable ")) || !existsSync(path)) continue;
+    const branch = fields.find((field) => field.startsWith("branch "))?.slice("branch ".length);
+    worktrees.push({ path, branch: branch?.replace(/^refs\/heads\//, "") ?? null, isMain: worktrees.length === 0 });
   }
-  flush();
   return worktrees;
 }
 
@@ -313,7 +275,9 @@ export async function addWorktree(cwd: string, branch: string): Promise<{ path: 
 
 export async function removeWorktree(cwd: string, worktreePath: string, force = false): Promise<void> {
   const worktrees = await listWorktrees(cwd);
-  const target = worktrees.find((w) => worktreePathsEqual(w.path, worktreePath));
+  const matches = worktrees.filter((w) => worktreePathsEqual(w.path, worktreePath));
+  if (matches.length > 1) throw new Error(`Ambiguous worktree path: ${worktreePath}`);
+  const [target] = matches;
   if (!target) throw new Error(`Not a worktree of this repository: ${worktreePath}`);
   if (target.isMain) throw new Error("Cannot remove the main worktree");
 

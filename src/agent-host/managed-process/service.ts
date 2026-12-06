@@ -53,6 +53,7 @@ import { PosixManagedProcessBackend } from "./posix-backend.ts";
 import { WindowsJobProcessBackend } from "./windows-helper-client.ts";
 import type { WindowsManagedProcessHelperDescriptor } from "../../shared/windows-managed-process-helper.ts";
 import { getManagedProcessOwnerIdentity } from "./owner-identity.ts";
+import { deferred, type Deferred } from "./deferred.ts";
 
 const OUTPUT_NOTIFY_MS = 100;
 const START_RATE_WINDOW_MS = 60_000;
@@ -61,8 +62,6 @@ const STOP_TOTAL_TIMEOUT_MS = 8_500;
 const HOST_INSTANCE_ID = randomUUID();
 
 type Waiter = { resolve: () => void };
-type Deferred = { promise: Promise<void>; resolve: () => void; reject: (error: Error) => void };
-
 type ManagedRecord = {
   processId: string;
   runId: string;
@@ -126,16 +125,6 @@ export class ManagedProcessError extends Error {
     this.code = code;
     this.details = details;
   }
-}
-
-function deferred(): Deferred {
-  let resolve!: () => void;
-  let reject!: (error: Error) => void;
-  const promise = new Promise<void>((ok, fail) => {
-    resolve = ok;
-    reject = fail;
-  });
-  return { promise, resolve, reject };
 }
 
 function timeout<T>(

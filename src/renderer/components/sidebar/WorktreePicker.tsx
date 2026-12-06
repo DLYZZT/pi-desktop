@@ -82,7 +82,7 @@ export function WorktreePicker({
           force,
         });
         setWtConfirmRemove(null);
-        if (selectedCwd === path) setSelectedCwd(worktreeState.projectRoot);
+        if (worktreePathsEqual(selectedCwd, path)) setSelectedCwd(worktreeState.projectRoot);
         onRefresh();
       } catch (e) {
         if (!force && (e as { detail?: { dirty?: boolean } }).detail?.dirty) {
@@ -134,7 +134,7 @@ export function WorktreePicker({
             title: t("worktreeRepoRootOnlyHint", "Worktrees are available in Git repository roots."),
           }
       : null;
-  const worktreeLoading = Boolean(selectedCwd && worktreeLoadingCwd === selectedCwd);
+  const worktreeLoading = Boolean(selectedCwd && worktreePathsEqual(worktreeLoadingCwd, selectedCwd));
   const inactiveWorktreeSelector =
     worktreeGuide ??
     (worktreeLoading && !showWorktreeSwitcher
@@ -157,7 +157,7 @@ export function WorktreePicker({
         (() => {
           if (!worktreeState) return null;
           const currentWt =
-            worktreeState.worktrees.find((w) => w.path === selectedCwd) ??
+            worktreeState.worktrees.find((w) => worktreePathsEqual(w.path, selectedCwd)) ??
             worktreeState.worktrees.find((w) => w.isMain);
           return (
             <div ref={wtDropdownRef} style={{ position: "relative", marginTop: 6 }}>
@@ -251,10 +251,8 @@ export function WorktreePicker({
               >
                 <div style={{ maxHeight: "min(40vh, 300px)", overflowY: "auto" }}>
                   {worktreeState.worktrees.map((wt) => {
-                    const isCurrent =
-                      wt.path === selectedCwd ||
-                      (wt.isMain && !worktreeState.worktrees.some((w) => w.path === selectedCwd));
-                    if (wtConfirmRemove === wt.path) {
+                    const isCurrent = wt === currentWt;
+                    if (worktreePathsEqual(wtConfirmRemove, wt.path)) {
                       return (
                         <div
                           key={wt.path}

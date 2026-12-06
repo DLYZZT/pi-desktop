@@ -5,6 +5,7 @@ import path from "node:path";
 import { HERDR_AGENT_CLI_CATALOG, type AgentCliCatalogEntry } from "../../shared/herdr/agent-cli-catalog.ts";
 import type { HerdrAgentCliDiagnostic, HerdrAgentCliSource, HerdrStartableAgentKind } from "../../contract/herdr.ts";
 import { readWindowsPersistentPath } from "./windows-persistent-path.ts";
+import { envValue } from "../../shared/node/env-value.ts";
 
 const MAX_DIRECTORIES = 256;
 const MAX_CANDIDATES_PER_KIND = 32;
@@ -56,12 +57,6 @@ function pathKey(value: string, platform: NodeJS.Platform): string {
 
 function pathDelimiter(platform: NodeJS.Platform): string {
   return platform === "win32" ? ";" : ":";
-}
-
-function envValue(env: NodeJS.ProcessEnv, key: string, platform: NodeJS.Platform): string | undefined {
-  if (platform !== "win32") return env[key];
-  const actual = Object.keys(env).find((candidate) => candidate.toLocaleLowerCase("en-US") === key.toLowerCase());
-  return actual ? env[actual] : undefined;
 }
 
 function safeDirectory(value: string | undefined, platform: NodeJS.Platform): string | undefined {

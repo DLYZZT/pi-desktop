@@ -1,3 +1,5 @@
+export type CopyFeedback = "idle" | "copied" | "failed";
+
 type TimerHandle = ReturnType<typeof setTimeout>;
 
 export class CopyFeedbackTimer {
@@ -32,17 +34,17 @@ export async function performCopyWithFeedback(
   text: string,
   write: (value: string) => Promise<void>,
   timer: CopyFeedbackTimer,
-  setCopied: (copied: boolean) => void,
+  setFeedback: (state: CopyFeedback) => void,
   durationMs: number,
 ): Promise<boolean> {
   try {
     await write(text);
   } catch {
     timer.dispose();
-    setCopied(false);
+    setFeedback("failed");
     return false;
   }
-  setCopied(true);
-  timer.restart(() => setCopied(false), durationMs);
+  setFeedback("copied");
+  timer.restart(() => setFeedback("idle"), durationMs);
   return true;
 }

@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import type { ToolCandidate, ToolHealth, ToolchainErrorCode } from "../../../shared/toolchains/types";
 import type { ExecutableSeed } from "../discovery-registry.ts";
-import type { ProbeCommand, ProbeExecutor, ProbeResult } from "../process-runner.ts";
-import { probeSucceeded } from "../process-runner.ts";
+import type { ProbeResult } from "../process-runner.ts";
+import { envValue } from "../../../shared/node/env-value.ts";
 
 const PRESERVED_ENV_KEYS = [
   "HOME",
@@ -24,12 +24,6 @@ const PRESERVED_ENV_KEYS = [
   "ALL_PROXY",
 ] as const;
 
-function environmentValue(env: NodeJS.ProcessEnv, key: string, platform: NodeJS.Platform): string | undefined {
-  if (platform !== "win32") return env[key];
-  const actualKey = Object.keys(env).find((candidate) => candidate.toLowerCase() === key.toLowerCase());
-  return actualKey ? env[actualKey] : undefined;
-}
-
 export function buildProbeEnvironment(
   baseEnv: NodeJS.ProcessEnv,
   binDir: string,
@@ -38,10 +32,10 @@ export function buildProbeEnvironment(
 ): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const key of PRESERVED_ENV_KEYS) {
-    const value = environmentValue(baseEnv, key, platform);
+    const value = envValue(baseEnv, key, platform);
     if (value !== undefined) env[key] = value;
   }
-  const originalPath = environmentValue(baseEnv, "PATH", platform) ?? "";
+  const originalPath = envValue(baseEnv, "PATH", platform) ?? "";
   const delimiter = platform === "win32" ? ";" : ":";
   env.PATH = originalPath ? `${binDir}${delimiter}${originalPath}` : binDir;
   env.FORCE_COLOR = "0";
@@ -115,23 +109,6 @@ export function failedCandidate(seed: ExecutableSeed, result?: ProbeResult): Too
     health: "broken",
     reasonCode: permissionFailure ? "TOOLCHAIN_PERMISSION_DENIED" : "TOOLCHAIN_BROKEN",
   });
-}
-
-export async function executeSeedProbe(
-  executor: ProbeExecutor,
-  seed: ExecutableSeed,
-  args: string[],
-  options: Omit<ProbeCommand, "executable" | "args"> = {},
-): Promise<ProbeResult> {
-  return executor.run({
-    ...options,
-    executable: seed.executable,
-    args: [...seed.argvPrefix, ...args],
-  });
-}
-
-export function requireSuccessfulProbe(seed: ExecutableSeed, result: ProbeResult): ToolCandidate | undefined {
-  return probeSucceeded(result) ? undefined : failedCandidate(seed, result);
 }
 
 export function firstVersion(text: string): string | undefined {

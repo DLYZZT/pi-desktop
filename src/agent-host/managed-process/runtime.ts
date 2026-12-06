@@ -8,11 +8,6 @@ export function initializeManagedProcessService(server: Pick<RpcServer, "emit">)
   return service;
 }
 
-export function getManagedProcessService(): ManagedProcessService {
-  if (!service) throw new Error("Managed process service is not initialized");
-  return service;
-}
-
 export function peekManagedProcessService(): ManagedProcessService | null {
   return service;
 }

@@ -1,4 +1,4 @@
-import type { AssistantContentBlock, AssistantMessage, TextContent, ThinkingContent, ToolCallContent } from "./types";
+import type { AssistantContentBlock, AssistantMessage, TextContent, ThinkingContent } from "./types";
 
 interface DisplayOptions {
   isStreaming?: boolean;
@@ -64,8 +64,4 @@ export function splitFinalAssistantBlocks(
     answerBlocks: blocks.slice(lastProcessIndex + 1),
     processBlocks: blocks.slice(0, lastProcessIndex + 1),
   };
-}
-
-export function countToolCallBlocks(blocks: AssistantContentBlock[]): number {
-  return blocks.filter((block): block is ToolCallContent => block.type === "toolCall").length;
 }

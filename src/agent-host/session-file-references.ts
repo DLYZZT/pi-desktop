@@ -1,4 +1,5 @@
-import { getSessionEntries, resolveSessionPath } from "./session-reader";
+import { getSessionContentSnapshot } from "./session-content-cache.ts";
+import { resolveSessionPath } from "./session-reader";
 export { isFilePathReferencedByEntries } from "../shared/session-file-references-core";
 import { isFilePathReferencedByEntries, isValidSessionId } from "../shared/session-file-references-core";
 
@@ -7,7 +8,7 @@ export async function isFilePathReferencedBySession(filePath: string, sessionId:
   try {
     const sessionPath = await resolveSessionPath(sessionId);
     if (!sessionPath) return false;
-    return isFilePathReferencedByEntries(filePath, getSessionEntries(sessionPath));
+    return isFilePathReferencedByEntries(filePath, getSessionContentSnapshot(sessionPath).entries);
   } catch {
     return false;
   }

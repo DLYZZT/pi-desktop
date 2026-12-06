@@ -63,6 +63,12 @@ type SessionHandlers = {
   rename: NonNullable<ApiHandler["sessions.rename"]>;
 };
 
+async function requireSessionPath(id: string): Promise<string> {
+  const filePath = await resolveSessionPath(id);
+  if (!filePath) throw new RpcError({ code: "NOT_FOUND", message: "Session not found" });
+  return filePath;
+}
+
 export function createSessionHandlers({
   server,
   managedProcesses,
@@ -81,8 +87,7 @@ export function createSessionHandlers({
       } catch (error) {
         throw new RpcError({ code: "BAD_REQUEST", message: (error as Error).message });
       }
-      const filePath = await resolveSessionPath(id);
-      if (!filePath) throw new RpcError({ code: "NOT_FOUND", message: "Session not found" });
+      const filePath = await requireSessionPath(id);
       const { manager } = getSessionContentSnapshot(filePath);
       return new SessionExecutionHistory(manager).query(query, undefined, false, leafId);
     },
@@ -94,7 +99,7 @@ export function createSessionHandlers({
         !/^[a-f0-9]{64}$/u.test(hash)
       )
         throw new RpcError({ code: "BAD_REQUEST", message: "Invalid execution content reference or budget" });
-      if (!(await resolveSessionPath(id))) throw new RpcError({ code: "NOT_FOUND", message: "Session not found" });
+      await requireSessionPath(id);
       if (offset !== undefined) {
         if (!Number.isSafeInteger(offset) || offset < 0 || maxBytes < 4)
           throw new RpcError({ code: "BAD_REQUEST", message: "Invalid execution content offset" });
@@ -203,7 +208,7 @@ export function createSessionHandlers({
           ...(toolNames === undefined ? {} : { toolNames }),
           filePath,
           info,
-          ...(cwd !== undefined && !validateExistingDirectory(cwd).ok ? { unavailableWorkingDirectory: cwd } : {}),
+          ...(cwd && !validateExistingDirectory(cwd).ok ? { unavailableWorkingDirectory: cwd } : {}),
           leafId,
           tree,
           context,
@@ -245,8 +250,7 @@ export function createSessionHandlers({
 
     context: async (params) => {
       const { id, leafId, historyWindow } = params as { id: string; leafId?: string; historyWindow?: HistoryWindow };
-      const filePath = await resolveSessionPath(id);
-      if (!filePath) throw new RpcError({ code: "NOT_FOUND", message: "Session not found" });
+      const filePath = await requireSessionPath(id);
       const { manager, entries } = getSessionContentSnapshot(filePath);
       const context = buildSessionHistoryPage({
         noticeSettings: historyNoticePreferences(manager.getHeader()?.cwd, getRpcSession(id)?.inner?.settingsManager),
@@ -265,8 +269,7 @@ export function createSessionHandlers({
         maxTurns?: number;
         maxBytes?: number;
       };
-      const filePath = await resolveSessionPath(id);
-      if (!filePath) throw new RpcError({ code: "NOT_FOUND", message: "Session not found" });
+      const filePath = await requireSessionPath(id);
       const { manager, entries } = getSessionContentSnapshot(filePath);
       try {
         const context = buildSessionHistoryPage({
@@ -304,8 +307,7 @@ export function createSessionHandlers({
     },
     entryContent: async (params) => {
       const { id, entryId, blockIndex = 0 } = params as { id: string; entryId: string; blockIndex?: number };
-      const filePath = await resolveSessionPath(id);
-      if (!filePath) throw new RpcError({ code: "NOT_FOUND", message: "Session not found" });
+      const filePath = await requireSessionPath(id);
       const { entries } = getSessionContentSnapshot(filePath);
       const content = readSessionEntryContent(entries, entryId, blockIndex);
       if (content === null) {
@@ -324,8 +326,7 @@ export function createSessionHandlers({
 
     entryDetails: async (params) => {
       const { id, entryId } = params as { id: string; entryId: string };
-      const filePath = await resolveSessionPath(id);
-      if (!filePath) throw new RpcError({ code: "NOT_FOUND", message: "Session not found" });
+      const filePath = await requireSessionPath(id);
       const { entries } = getSessionContentSnapshot(filePath);
       const result = readSessionEntryDetails(entries, entryId);
       if (result === null) {
@@ -343,8 +344,7 @@ export function createSessionHandlers({
 
     export: async (params) => {
       const { id, format = "md" } = params as { id: string; format?: "md" | "json" | "bundle" };
-      const filePath = await resolveSessionPath(id);
-      if (!filePath) throw new RpcError({ code: "NOT_FOUND", message: "Session not found" });
+      const filePath = await requireSessionPath(id);
       const raw = readFileSync(filePath, "utf8");
       if (format === "bundle") {
         const executionHistory = await new ExecutionLogStore(id).exportBundle();
@@ -383,8 +383,7 @@ export function createSessionHandlers({
 
     delete: async (params) => {
       const { id, force } = params as { id: string; force?: boolean };
-      const filePath = await resolveSessionPath(id);
-      if (!filePath) throw new RpcError({ code: "NOT_FOUND", message: "Session not found" });
+      const filePath = await requireSessionPath(id);
       const existing = getRpcSession(id);
       const activeProcesses = managedProcesses.activeForSession(id);
       if (activeProcesses.length > 0 && !force) {
@@ -440,8 +439,7 @@ export function createSessionHandlers({
       if (existing?.isAlive()) {
         await existing.send({ type: "set_session_name", name: name.trim() });
       } else {
-        const filePath = await resolveSessionPath(id);
-        if (!filePath) throw new RpcError({ code: "NOT_FOUND", message: "Session not found" });
+        const filePath = await requireSessionPath(id);
         assertSessionWritable(filePath);
         const sm = SessionManager.open(filePath);
         // ISSUE-014: SDK uses appendSessionInfo, not setSessionName

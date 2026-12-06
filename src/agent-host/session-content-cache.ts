@@ -6,7 +6,7 @@ import type { SessionEntry } from "../shared/types";
 const MAX_CACHED_SESSIONS = 2;
 const MAX_CACHED_FILE_BYTES = 128 * 1024 * 1024;
 
-interface Fingerprint {
+export interface Fingerprint {
   size: number;
   mtimeMs: number;
   ctimeMs: number;
@@ -26,7 +26,7 @@ interface CacheRecord extends SessionContentSnapshot {
 const cache = new Map<string, CacheRecord>();
 let cachedFileBytes = 0;
 
-function fingerprint(filePath: string): Fingerprint {
+export function fingerprint(filePath: string): Fingerprint {
   const stat = statSync(filePath);
   return { size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs, ino: stat.ino };
 }

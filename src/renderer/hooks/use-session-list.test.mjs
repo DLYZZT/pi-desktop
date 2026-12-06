@@ -74,7 +74,10 @@ const session = (id, name = id) => ({
 });
 const response = (sessions, runningSessionIds = []) => ({ sessions, runningSessionIds });
 
-async function mount(t, { sidebar = false, installation, runningInstallation, storedUnread = [], worktrees } = {}) {
+async function mount(
+  t,
+  { sidebar = false, selectedCwd = "/project", installation, runningInstallation, storedUnread = [], worktrees } = {},
+) {
   testApi.reset(installation, runningInstallation, worktrees);
   const previous = new Map(
     ["window", "document", "EventSource"].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
@@ -125,7 +128,7 @@ async function mount(t, { sidebar = false, installation, runningInstallation, st
       ? createElement(SessionSidebar, {
           sessionList: current,
           selectedSessionId: null,
-          selectedCwd: "/project",
+          selectedCwd,
           onSelectSession,
           onSessionDeleted,
           onCwdChange,
@@ -201,6 +204,34 @@ async function mount(t, { sidebar = false, installation, runningInstallation, st
     },
   };
 }
+
+test("the Windows picker selects the Git checkout for a restored session's alternate path spelling", async (t) => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+  t.after(() => Object.defineProperty(process, "platform", platform));
+  const projectRoot = "C:/Dev/Repo",
+    linked = "C:/Dev/Repo-worktrees/Feature";
+  const selectedCwd = "c:\\dev\\repo-worktrees\\feature\\";
+  const fixture = await mount(t, {
+    sidebar: true,
+    selectedCwd,
+    worktrees: () => ({
+      projectRoot,
+      isGit: true,
+      isTopLevel: true,
+      worktrees: [
+        { path: projectRoot, branch: "main", isMain: true },
+        { path: linked, branch: "feature" },
+      ],
+    }),
+  });
+  await fixture.reply(0, response([{ ...session("one"), cwd: selectedCwd, projectRoot }]));
+  assert.equal(fixture.renderer.root.findAllByProps({ title: "Switch worktree: " + linked }).length, 1);
+  await fixture.click("Switch worktree: " + linked);
+  await fixture.click("Remove worktree checkout " + linked + "; the branch is kept");
+  await fixture.replyRpc("worktrees.remove", { ok: true });
+  assert.equal(fixture.selectedDirectories.at(-1), projectRoot);
+});
 
 test("one mounted catalog serves sidebar updates and metadata without duplicating list requests", async (t) => {
   const fixture = await mount(t, { sidebar: true });
@@ -301,7 +332,9 @@ test("custom and native directory choices use canonical RPC results and preserve
   await fixture.replyRpc("system.validateCwd", { ok: false, error: "Not a directory" });
   assert.deepEqual(fixture.selectedDirectories, previous);
   assert.match(JSON.stringify(fixture.renderer.toJSON()), /Not a directory/);
+  await act(async () => input().props.onChange({ target: { value: "/typed path " } }));
   await act(async () => input().props.onKeyDown({ key: "Enter", preventDefault() {} }));
+  assert.deepEqual(fixture.next("system.validateCwd").params, { path: "/typed path " });
   await fixture.replyRpc("system.validateCwd", { ok: true, path: "/canonical" });
   assert.equal(fixture.selectedDirectories.at(-1), "/canonical");
   await fixture.click("/canonical");

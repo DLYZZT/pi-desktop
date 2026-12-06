@@ -132,10 +132,6 @@ export function matchesHeaderRule(rule: BrowserHeaderRule, url: string, resource
   );
 }
 
-export function isSiteSecurityResponseHeader(header: string): boolean {
-  return SITE_SECURITY_RESPONSE_HEADERS.has(header.toLowerCase());
-}
-
 function normalizeHeaderName(value: unknown): string {
   if (typeof value !== "string" || !/^[!#$%&'*+.^_`|~0-9a-z-]{1,128}$/i.test(value)) {
     throw new BrowserError("INVALID_BROWSER_REQUEST", "Browser header name is invalid");

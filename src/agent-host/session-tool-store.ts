@@ -648,14 +648,8 @@ export function setDesktopSessionExecutionTools(sessionId: string, names: string
 export function getDesktopSessionMcpExecutionTools(sessionId: string): string[] | undefined {
   return getDefaultStore().getMcpExecution(sessionId);
 }
-export function setDesktopSessionMcpExecutionTools(sessionId: string, names: string[]) {
-  return getDefaultStore().setMcpExecution(sessionId, names);
-}
 export function getDesktopSessionMcpDeclarations(sessionId: string): string[] | undefined {
   return getDefaultStore().getMcpDeclaration(sessionId);
-}
-export function setDesktopSessionMcpDeclarations(sessionId: string, names: string[]) {
-  return getDefaultStore().setMcpDeclaration(sessionId, names);
 }
 export function copyDesktopMcpTools(sourceId: string, targetId: string) {
   const store = getDefaultStore();

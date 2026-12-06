@@ -5,7 +5,6 @@ import { protocol } from "electron";
 import { randomUUID } from "crypto";
 import fs from "fs";
 import path from "path";
-import { pathToFileURL } from "url";
 import { appendMainLog } from "./logger";
 
 const CSP =
@@ -254,8 +253,4 @@ export function handleAppProtocol(rendererRoot: string): void {
 /** Dev convenience: load via file:// is avoided; keep helper for diagnostics. */
 export function rendererRootPath(mainDirectory = __dirname): string {
   return path.join(mainDirectory, "..", "renderer");
-}
-
-export function fileUrl(p: string): string {
-  return pathToFileURL(p).href;
 }

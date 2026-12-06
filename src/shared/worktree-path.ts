@@ -12,19 +12,24 @@ function detectComparisonPlatform(): NodeJS.Platform | "" {
   return bridge?.platform ?? "";
 }
 
+// Only Windows treats a backslash as a separator. On POSIX it is an ordinary
+// file-name character, so `a\b` and `a/b` are different directories and must not match
+// (a false match would let removeWorktree pick the wrong worktree).
 export function normalizeWorktreePathForComparison(
   filePath: string,
   platform: NodeJS.Platform | "" = detectComparisonPlatform(),
 ): string {
-  let normalized = normalizeSlashes(filePath.trim());
+  const windows = platform === "win32";
+  let normalized = windows ? normalizeSlashes(filePath) : filePath;
   if (normalized.length > 1 && !/^[A-Za-z]:\/$/.test(normalized)) normalized = normalized.replace(/\/+$/, "");
-  return platform === "win32" ? normalized.toLocaleLowerCase("en-US") : normalized;
+  return windows ? normalized.toLocaleLowerCase("en-US") : normalized;
 }
 
 export function worktreePathsEqual(
-  left: string,
-  right: string,
+  left: string | null | undefined,
+  right: string | null | undefined,
   platform: NodeJS.Platform | "" = detectComparisonPlatform(),
 ): boolean {
+  if (left == null || right == null) return left === right;
   return normalizeWorktreePathForComparison(left, platform) === normalizeWorktreePathForComparison(right, platform);
 }

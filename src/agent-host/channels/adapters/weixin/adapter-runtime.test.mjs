@@ -261,6 +261,46 @@ test("runtime fails closed when Tencent reports a stale login token", async (t) 
   );
 });
 
+for (const [label, body] of [
+  ["Chinese message", { errcode: -14, errmsg: "微信登录凭证已失效，请重新扫码登录" }],
+  ["English message", { errcode: -14, errmsg: "session expired" }],
+  ["errcode alone", { errcode: -14 }],
+  ["ret alone", { ret: -14 }],
+]) {
+  test("runtime stops after the first expired HTTP response: " + label, async (t) => {
+    const originalFetch = globalThis.fetch;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+    });
+    const controller = new globalThis.AbortController();
+    let polls = 0;
+    globalThis.fetch = async (url) => {
+      if (!String(url).includes("getupdates")) return jsonResponse();
+      polls += 1;
+      // A regression would retry forever; stop it so the assertion below fails instead of hanging.
+      if (polls > 3) controller.abort();
+      return new globalThis.Response(JSON.stringify(body), {
+        status: 401,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    await assert.rejects(
+      new WeixinAdapter(async () => undefined).start({
+        account: account(),
+        secret: { token: "expired", providerAccountId: "provider", baseUrl: "https://example.test" },
+        signal: controller.signal,
+        state: stateStore(),
+        onInbound: async () => undefined,
+        onStatus: () => undefined,
+        log: () => undefined,
+      }),
+      /凭证已失效/,
+    );
+    assert.equal(polls, 1);
+  });
+}
+
 test("runtime reconnects after a transient long-poll disconnect", async (t) => {
   const originalFetch = globalThis.fetch;
   t.after(() => {
