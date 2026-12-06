@@ -84,7 +84,7 @@ for (const handled of [true, false])
     const { session } = await createAgentSessionFromServices({
       services,
       sessionManager: manager,
-      model: services.modelRuntime.getModel("anthropic", "claude-sonnet-4-5"),
+      model: services.modelRuntime.getModel("anthropic", "claude-sonnet-5-5"),
       tools: ["codemode"],
     });
     policy.bind(session);
@@ -191,7 +191,7 @@ test("channel attachment context belongs to its turn across handled and failed p
   const { session } = await createAgentSessionFromServices({
     services,
     sessionManager: SessionManager.inMemory(cwd),
-    model: services.modelRuntime.getModel("anthropic", "claude-sonnet-4-5"),
+    model: services.modelRuntime.getModel("anthropic", "claude-sonnet-5-5"),
     tools: [],
   });
   const wrapper = new AgentSessionWrapper(session, [], () => {});
@@ -316,7 +316,7 @@ test("1.2.0 custom runs preserve hook prompts after tools and abort during start
   const { session } = await createAgentSessionFromServices({
     services,
     sessionManager: SessionManager.inMemory(cwd),
-    model: services.modelRuntime.getModel("anthropic", "claude-sonnet-4-5"),
+    model: services.modelRuntime.getModel("anthropic", "claude-sonnet-5-5"),
     customTools: [
       {
         name: "noop",
@@ -401,7 +401,7 @@ test("Desktop settles once after extension continuation, provider retry, and an 
     },
   });
   await services.modelRuntime.setRuntimeApiKey("anthropic", "offline-fixture-key");
-  const model = services.modelRuntime.getModel("anthropic", "claude-sonnet-4-5");
+  const model = services.modelRuntime.getModel("anthropic", "claude-sonnet-5-5");
   assert.ok(model);
   const { session } = await createAgentSessionFromServices({
     services,
@@ -544,7 +544,7 @@ test("steering and follow-up queued during a tool run settle as one Desktop prom
     resourceLoaderOptions: { noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true },
   });
   await services.modelRuntime.setRuntimeApiKey("anthropic", "offline-fixture-key");
-  const model = services.modelRuntime.getModel("anthropic", "claude-sonnet-4-5");
+  const model = services.modelRuntime.getModel("anthropic", "claude-sonnet-5-5");
   assert.ok(model);
   const manager = SessionManager.inMemory(directory);
   const { session } = await createAgentSessionFromServices({
@@ -675,7 +675,7 @@ test("Desktop abort settles once while preserving a tool's completed late result
     },
   });
   await services.modelRuntime.setRuntimeApiKey("anthropic", "offline-fixture-key");
-  const model = services.modelRuntime.getModel("anthropic", "claude-sonnet-4-5");
+  const model = services.modelRuntime.getModel("anthropic", "claude-sonnet-5-5");
   assert.ok(model);
   const { session } = await createAgentSessionFromServices({
     services,
@@ -869,7 +869,7 @@ for (const nested of [false, true]) {
       const { session } = await createAgentSessionFromServices({
         services,
         sessionManager: manager,
-        model: services.modelRuntime.getModel("anthropic", "claude-sonnet-4-5"),
+        model: services.modelRuntime.getModel("anthropic", "claude-sonnet-5-5"),
       });
       const wrapper = new AgentSessionWrapper(
         session,
@@ -979,7 +979,7 @@ async function createStopFixture({ extensionFactories = [], history } = {}) {
   const { session } = await createAgentSessionFromServices({
     services,
     sessionManager: manager,
-    model: services.modelRuntime.getModel("anthropic", "claude-sonnet-4-5"),
+    model: services.modelRuntime.getModel("anthropic", "claude-sonnet-5-5"),
   });
   return { cwd, manager, session };
 }
@@ -1227,5 +1227,40 @@ test(
     const transcript = readFileSync(manager.getSessionFile(), "utf8");
     assert.match(transcript, /CLEANUP_UNCONFIRMED: process-tree termination could not be confirmed/u);
     assert.doesNotMatch(transcript, /Its outcome is unknown/u);
+  },
+);
+
+test(
+  "same-tick SDK prompts queue one follow-up and Desktop stop settles the blocked provider",
+  { timeout: 8000 },
+  async (t) => {
+    const { cwd, manager, session } = await createStopFixture();
+    const wrapper = stopWrapper(session, FAST_STOP_TIMING);
+    const entered = createDeferred(),
+      release = createDeferred();
+    let calls = 0;
+    session.agent.streamFunction = async (model) => {
+      calls++;
+      entered.resolve();
+      await release.promise;
+      return completedStream(model);
+    };
+    t.after(async () => {
+      release.resolve();
+      await wrapper.dispose();
+      rmSync(cwd, { recursive: true, force: true });
+    });
+    const first = session.prompt("first", { source: "rpc" });
+    const second = session.prompt("second", { source: "rpc", streamingBehavior: "followUp" });
+    await Promise.all([entered.promise, second]);
+    assert.equal(calls, 1);
+    assert.deepEqual(session.getFollowUpMessages(), ["second"]);
+    await wrapper.send({ type: "abort" });
+    await first;
+    assert.equal(calls, 1);
+    assert.equal(
+      manager.getEntries().filter((e) => e.message?.role === "assistant" && e.message.stopReason === "aborted").length,
+      1,
+    );
   },
 );

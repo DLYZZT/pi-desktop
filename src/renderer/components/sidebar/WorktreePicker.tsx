@@ -118,26 +118,25 @@ export function WorktreePicker({
     selectedProject &&
     worktreePathsEqual(selectedProject, worktreeState.projectRoot),
   );
+  // Folders outside Git get no worktree row at all; a Git subdirectory keeps a
+  // hint that worktrees are managed from the repository root.
   const worktreeGuide =
     selectedCwd &&
-    worktreeState &&
+    worktreeState?.isGit &&
     selectedProject &&
     worktreePathsEqual(selectedProject, worktreeState.projectRoot) &&
     !showWorktreeSwitcher
-      ? worktreeState.isGit
-        ? {
-            label: t("worktreeOpenRepoRoot", "Open repo root"),
-            title: t("worktreeOpenRepoRootHint", "Open the repository root to manage worktrees."),
-          }
-        : {
-            label: t("worktreeRepoRootOnly", "Git repo root only"),
-            title: t("worktreeRepoRootOnlyHint", "Worktrees are available in Git repository roots."),
-          }
+      ? {
+          label: t("worktreeOpenRepoRoot", "Open repo root"),
+          title: t("worktreeOpenRepoRootHint", "Open the repository root to manage worktrees."),
+        }
       : null;
   const worktreeLoading = Boolean(selectedCwd && worktreePathsEqual(worktreeLoadingCwd, selectedCwd));
+  // While re-checking, keep the row only if the project was already known to be Git, so
+  // plain folders do not flash a placeholder.
   const inactiveWorktreeSelector =
     worktreeGuide ??
-    (worktreeLoading && !showWorktreeSwitcher
+    (worktreeLoading && !showWorktreeSwitcher && worktreeState?.isGit
       ? {
           label: t("worktrees", "Worktrees…"),
           title: t("worktreeChecking", "Checking worktrees for this directory."),

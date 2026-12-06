@@ -36,6 +36,11 @@ export const enUS: Record<string, string> = {
     "The saved models.json is invalid. All custom providers and overrides are inactive. Correct the editable fields here; for other fields, edit models.json manually and reload the disk version. Reload the session after repairing the configuration.",
   modelConfigInvalid:
     "models.json is invalid. All custom providers and overrides are inactive. Open Models settings to correct the configuration.",
+  modelReviewImageApi:
+    "Keep openrouter-images for /images. For /chat/completions, select the chat image API and save. Shared CLI profiles require Pi 1.8.0 or newer for that API.",
+  modelReviewImageDefault:
+    "This is the provider default. Review each model that inherits it before changing the default in provider settings.",
+  modelUseChatImages: "Use chat image API",
   modelConfigCompatibilityWarnings:
     "These settings are valid and remain active, but may not work with the current Pi runtime. Review them before relying on these providers.",
   modelConfigCompatibilityWarningsAfterRepair:
@@ -104,6 +109,7 @@ export const enUS: Record<string, string> = {
   modelCustomEndpointFormat: "Custom endpoint format",
   modelDirectoryLoadFailed:
     "Unable to load the model directory. Retry from the model picker or check the Agent Host connection.",
+  modelProjectFolderUnavailable: "The project folder is unavailable. Select an existing folder in the sidebar.",
   modelDirectoryLoadFailedCached:
     "Unable to load the model directory. Cached models remain available; retry from the model picker.",
   modelDirectoryRefreshFailed: "Unable to refresh the model directory. Cached models remain available.",
@@ -210,6 +216,10 @@ export const zhCN: Record<string, string> = {
   modelConfigInvalidInSettings:
     "已保存的 models.json 配置无效，所有自定义提供商和模型覆盖配置均未生效。可编辑的字段请在此修正；其它字段需手动编辑 models.json，再重新加载磁盘版本。修复后请重新加载会话。",
   modelConfigInvalid: "models.json 配置无效，所有自定义提供商和模型覆盖配置均未生效。请在模型设置中修正配置。",
+  modelReviewImageApi:
+    "使用 /images 的模型保留 openrouter-images。使用 /chat/completions 的模型请选择聊天图片接口后保存。共用此配置的 CLI 需升级到 Pi 1.8.0 或更新版本才能使用新名称。",
+  modelReviewImageDefault: "这是供应商默认值。请先逐项核对继承此值的模型，再决定是否在供应商设置中修改默认值。",
+  modelUseChatImages: "使用聊天图片接口",
   modelConfigCompatibilityWarnings: "以下配置有效且仍会生效，但可能与当前 Pi 运行时不兼容。依赖这些提供商前请先核对。",
   modelConfigCompatibilityWarningsAfterRepair: "修复上方配置问题后，还需核对以下设置；它们可能与当前 Pi 运行时不兼容。",
   modelAuxiliaryModels: "图片与决策模型",
@@ -272,6 +282,7 @@ export const zhCN: Record<string, string> = {
   modelCustom: "自定义",
   modelCustomEndpointFormat: "自定义端点格式",
   modelDirectoryLoadFailed: "无法加载模型目录。请从模型选择器重试，或检查 Agent Host 连接。",
+  modelProjectFolderUnavailable: "项目文件夹不可用。请从侧栏选择现有文件夹。",
   modelDirectoryLoadFailedCached: "无法加载模型目录。仍可使用缓存模型；请从模型选择器重试。",
   modelDirectoryRefreshFailed: "无法刷新模型目录。仍可继续使用缓存模型。",
   modelDeepSeekCompat: "DeepSeek 思考兼容模式",
@@ -376,6 +387,10 @@ export const zhTW: Record<string, string> = {
   modelConfigInvalidInSettings:
     "已儲存的 models.json 設定無效，所有自訂供應商和模型覆寫設定均未生效。可編輯的欄位請在此修正；其他欄位需手動編輯 models.json，再重新載入磁碟版本。修復後請重新載入會話。",
   modelConfigInvalid: "models.json 設定無效，所有自訂供應商和模型覆寫設定均未生效。請在模型設定中修正設定。",
+  modelReviewImageApi:
+    "使用 /images 的模型保留 openrouter-images。使用 /chat/completions 的模型請選擇聊天圖片介面後儲存。共用此設定的 CLI 需升級至 Pi 1.8.0 或更新版本才能使用新名稱。",
+  modelReviewImageDefault: "這是供應商預設值。請先逐項核對繼承此值的模型，再決定是否在供應商設定中修改預設值。",
+  modelUseChatImages: "使用聊天圖片介面",
   modelConfigCompatibilityWarnings:
     "以下設定有效且仍會生效，但可能與目前 Pi 執行環境不相容。依賴這些供應商前請先核對。",
   modelConfigCompatibilityWarningsAfterRepair:
@@ -440,6 +455,7 @@ export const zhTW: Record<string, string> = {
   modelCustom: "自訂",
   modelCustomEndpointFormat: "自訂端點格式",
   modelDirectoryLoadFailed: "無法載入模型目錄。請從模型選擇器重試，或檢查 Agent Host 連線。",
+  modelProjectFolderUnavailable: "專案資料夾無法使用。請從側邊欄選取現有資料夾。",
   modelDirectoryLoadFailedCached: "無法載入模型目錄。仍可繼續使用快取模型；請從模型選擇器重試。",
   modelDirectoryRefreshFailed: "無法重新整理模型目錄。仍可繼續使用快取模型。",
   modelDeepSeekCompat: "DeepSeek 思考相容模式",

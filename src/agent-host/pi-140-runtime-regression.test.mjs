@@ -81,7 +81,7 @@ test("branch navigation reapplies the Desktop tool selection over the SDK-restor
     },
   });
   await services.modelRuntime.setRuntimeApiKey("anthropic", "offline-fixture-key");
-  const model = services.modelRuntime.getModel("anthropic", "claude-sonnet-4-5");
+  const model = services.modelRuntime.getModel("anthropic", "claude-sonnet-5-5");
   const { session } = await createAgentSessionFromServices({
     services,
     sessionManager: SessionManager.inMemory(directory),
@@ -140,7 +140,7 @@ async function openSession(directory, sessionManager, extensionFactories) {
     },
   });
   await services.modelRuntime.setRuntimeApiKey("anthropic", "offline-fixture-key");
-  const model = services.modelRuntime.getModel("anthropic", "claude-sonnet-4-5");
+  const model = services.modelRuntime.getModel("anthropic", "claude-sonnet-5-5");
   // Desktop never passes `tools`, so the SDK restores the recorded loadout like a CLI resume.
   const { session } = await createAgentSessionFromServices({ services, sessionManager, model });
   session.agent.streamFunction = offlineStream();
@@ -210,7 +210,7 @@ test("manual compaction through Desktop sends no reserve-derived output cap and 
     },
   });
   await services.modelRuntime.setRuntimeApiKey("anthropic", "offline-fixture-key");
-  const model = services.modelRuntime.getModel("anthropic", "claude-sonnet-4-5");
+  const model = services.modelRuntime.getModel("anthropic", "claude-sonnet-5-5");
   const { session } = await createAgentSessionFromServices({
     services,
     sessionManager: SessionManager.inMemory(directory),

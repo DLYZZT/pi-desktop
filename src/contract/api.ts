@@ -238,7 +238,7 @@ export interface Api {
     result: SessionDetail;
   };
   "sessions.context": {
-    params: { id: string; leafId?: string; historyWindow?: HistoryWindow };
+    params: { id: string; leafId?: string | null; historyWindow?: HistoryWindow };
     result: { context: PagedContextInfo };
   };
   "sessions.contextPage": {
@@ -572,7 +572,7 @@ export interface Api {
   "system.home": { params: void; result: { home: string } };
   "system.validateCwd": {
     params: { path: string };
-    result: { ok: boolean; path?: string; error?: string };
+    result: { ok: true; path: string } | { ok: false; reason: "not-found" | "not-directory"; error: string };
   };
   "system.defaultCwd": { params: void; result: { cwd: string } };
   "system.allowRoot": { params: { path: string }; result: { ok: true } };

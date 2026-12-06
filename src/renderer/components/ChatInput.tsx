@@ -36,7 +36,7 @@ interface Props extends ComposerActions, ComposerToolbarOptions {
 
 export interface ChatInputHandle extends ComposerEditorHandle {
   insertText: (text: string) => void;
-  insertIfEmpty: (text: string) => void;
+  hasUnsentDraft(): boolean;
   prependText: (text: string) => void;
   addFiles: (files: File[]) => void;
 }
@@ -263,18 +263,8 @@ const ChatInputComponent = forwardRef<ChatInputHandle, Props>(function ChatInput
         ta.setSelectionRange(snapshot.start, snapshot.end);
       }
     },
-    insertIfEmpty(text: string) {
-      const ta = textareaRef.current;
-      const current = ta ? ta.value : value;
-      if (current.trim()) return;
-      setValue(text);
-      setAtQuery(null);
-      requestAnimationFrame(() => {
-        if (!ta) return;
-        ta.focus();
-        ta.style.height = "auto";
-        ta.style.height = `${Math.min(ta.scrollHeight, 200)}px`;
-      });
+    hasUnsentDraft() {
+      return !!getText() || attachedImages.length > 0 || attachedFiles.length > 0;
     },
     prependText(text: string) {
       if (!text.trim()) return;

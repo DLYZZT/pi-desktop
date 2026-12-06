@@ -126,7 +126,6 @@ type SessionMessageListProps = {
   onOpenFile: MessageViewProps["onOpenFile"];
   onFork: MessageViewProps["onFork"];
   onNavigate: MessageViewProps["onNavigate"];
-  onEditContent: MessageViewProps["onEditContent"];
   onLoadDeferredContent: MessageViewProps["onLoadDeferredContent"];
   thinkingExpansionStore: MessageViewProps["thinkingExpansionStore"];
   processDetailsExpansionStore: ComponentProps<typeof ProcessDetailsGroup>["expansionStore"];
@@ -157,7 +156,6 @@ export const SessionMessageList = memo(function SessionMessageList({
   onOpenFile,
   onFork: handleFork,
   onNavigate: handleNavigate,
-  onEditContent: insertEditedContent,
   onLoadDeferredContent: loadDeferredContent,
   thinkingExpansionStore,
   processDetailsExpansionStore,
@@ -225,8 +223,6 @@ export const SessionMessageList = memo(function SessionMessageList({
       msg = withAssistantBlocks(msg, msg.content, { omitFailure: true });
     if (msg.role === "custom" && msg.customType === "pi-desktop-transcript-notice" && msg.transcriptNotices?.length)
       return null;
-    const prevAssistantEntryId =
-      msg.role === "user" && idx > 0 && messages[idx - 1].role === "assistant" ? entryIds[idx - 1] : undefined;
     const isVisible = msg.role === "user" || msg.role === "assistant";
     const currentRefIdx = visibleRefIndexByMessage.get(idx);
     const renderRole = options.renderRole ?? "message";
@@ -256,8 +252,6 @@ export const SessionMessageList = memo(function SessionMessageList({
           onFork={agentRunning || isNew || (idx === 0 && msg.role === "user") ? undefined : handleFork}
           forking={forkingEntryId === entryIds[idx]}
           onNavigate={agentRunning ? undefined : handleNavigate}
-          prevAssistantEntryId={agentRunning ? undefined : prevAssistantEntryId}
-          onEditContent={insertEditedContent}
           onLoadDeferredContent={loadDeferredContent}
           showTimestamp={showTimestamp}
           prevTimestamp={idx > 0 ? (messages[idx - 1] as AgentMessage & { timestamp?: number }).timestamp : undefined}

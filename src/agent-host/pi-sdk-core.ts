@@ -6,12 +6,16 @@ import type { AssistantMessage, SessionEntry } from "../shared/types";
 // These helpers are shipped with the pinned SDK but are not root exports. Resolve from the
 // actual SDK entry so development, nested packages and the packaged ASAR use the same code.
 const requirePi = createRequire(import.meta.url);
-function sdkCore(name: string) {
-  return requirePi(fileURLToPath(new URL(`./core/${name}.js`, import.meta.resolve("@earendil-works/pi-coding-agent"))));
+function sdkModule(relativePath: string) {
+  return requirePi(fileURLToPath(new URL(relativePath, import.meta.resolve("@earendil-works/pi-coding-agent"))));
 }
+type NativeProvider = Parameters<ModelRuntime["registerNativeProvider"]>[0];
+export const { createLlamaProvider } = sdkModule("./extensions/llama/provider.js") as {
+  createLlamaProvider(): { provider: NativeProvider };
+};
 
 type ChatModel = NonNullable<ReturnType<ModelRuntime["getModel"]>>;
-export const { findInitialModel, resolveModelScopeFromModels } = sdkCore("model-resolver") as {
+export const { findInitialModel, resolveModelScopeFromModels } = sdkModule("./core/model-resolver.js") as {
   findInitialModel(options: {
     scopedModels: ScopedModel[];
     isContinuing: boolean;
@@ -21,7 +25,7 @@ export const { findInitialModel, resolveModelScopeFromModels } = sdkCore("model-
 };
 
 type CachePrices = { getModel(provider: string, id: string): { cost: { cacheRead: number } } | undefined };
-export const { collectCacheMisses, detectCacheMiss } = sdkCore("cache-stats") as {
+export const { collectCacheMisses, detectCacheMiss } = sdkModule("./core/cache-stats.js") as {
   collectCacheMisses(
     entries: SessionEntry[],
     prices: CachePrices,
@@ -35,7 +39,7 @@ export const { collectCacheMisses, detectCacheMiss } = sdkCore("cache-stats") as
 };
 
 /** The Desktop owns locking and atomic writes. Use Pi's credential value syntax and command cache. */
-export const { resolveConfigValue, clearConfigValueCacheEntry } = sdkCore("resolve-config-value") as {
+export const { resolveConfigValue, clearConfigValueCacheEntry } = sdkModule("./core/resolve-config-value.js") as {
   resolveConfigValue(config: string, env?: Record<string, string>): string | undefined;
   clearConfigValueCacheEntry(config: string): void;
 };

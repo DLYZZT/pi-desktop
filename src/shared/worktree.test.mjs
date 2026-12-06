@@ -36,6 +36,29 @@ test("reports a clean repository for empty porcelain output", async () => {
   assert.deepEqual(result.entries, []);
 });
 
+test("Git status distinguishes an unborn branch, a detached HEAD, a non-repository, and an unreadable status", async (t) => {
+  const { getGitStatus, setGitCommandRunner } = await import("./worktree.ts");
+  let head = { stdout: "main\n" };
+  let status = { stdout: "?? draft.txt\0" };
+  const restore = setGitCommandRunner({
+    async run(_cwd, args) {
+      const value = args[0] === "symbolic-ref" ? head : status;
+      if (value instanceof Error) throw value;
+      return value;
+    },
+  });
+  t.after(restore);
+  const unborn = await getGitStatus("/project");
+  assert.equal(unborn.branch, "main");
+  assert.equal(unborn.untracked, 1);
+  head = Object.assign(new Error("detached HEAD"), { code: 1 });
+  assert.equal((await getGitStatus("/project")).branch, null);
+  status = Object.assign(new Error("git status failed"), { stderr: "fatal: not a git repository (or any parent)" });
+  assert.equal((await getGitStatus("/project")).isGit, false);
+  status = Object.assign(new Error("git status failed"), { stderr: "error: missing config value GIT_CONFIG_VALUE_0" });
+  await assert.rejects(getGitStatus("/project"), status);
+});
+
 test("a Git read from before invalidation cannot refill the newer project cache", async (t) => {
   const { mkdtempSync, realpathSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");

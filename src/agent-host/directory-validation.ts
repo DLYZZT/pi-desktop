@@ -1,18 +1,21 @@
 import { realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { RpcError } from "../contract/types.ts";
+import type { Api } from "../contract/api.ts";
 
-type DirectoryValidation = { ok: true; path: string; canonicalPath: string } | { ok: false; error: string };
+type DirectoryValidation =
+  { ok: true; path: string; canonicalPath: string } | Extract<Api["system.validateCwd"]["result"], { ok: false }>;
 
 export function validateExistingDirectory(candidate: unknown): DirectoryValidation {
-  if (typeof candidate !== "string" || !candidate) return { ok: false, error: "Directory does not exist" };
+  const missing = { ok: false, reason: "not-found", error: "Directory does not exist" } as const;
+  if (typeof candidate !== "string" || !candidate) return missing;
   try {
     const realpath = realpathSync.native ?? realpathSync;
     const canonicalPath = realpath(candidate);
-    if (!statSync(canonicalPath).isDirectory()) return { ok: false, error: "Not a directory" };
+    if (!statSync(canonicalPath).isDirectory()) return { ok: false, reason: "not-directory", error: "Not a directory" };
     return { ok: true, path: candidate, canonicalPath };
   } catch {
-    return { ok: false, error: "Directory does not exist" };
+    return missing;
   }
 }
 

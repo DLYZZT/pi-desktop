@@ -1,3 +1,4 @@
+import "../agent-host/host-environment";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall, type Context } from "@earendil-works/pi-ai";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { BrowserCapabilitySnapshot } from "../contract/browser";

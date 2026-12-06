@@ -150,7 +150,7 @@ async function sdkSession(t, factory, tools = []) {
   const { session } = await createAgentSessionFromServices({
     services,
     sessionManager: manager,
-    model: services.modelRuntime.getModel("anthropic", "claude-sonnet-4-5"),
+    model: services.modelRuntime.getModel("anthropic", "claude-sonnet-5-5"),
     tools,
   });
   policy.bind(session);

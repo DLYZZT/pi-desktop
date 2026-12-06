@@ -164,7 +164,7 @@ test("real SDK PowerShell declarations and nested calls respect explicit Windows
   const { session } = await createAgentSessionFromServices({
     services,
     sessionManager: manager,
-    model: services.modelRuntime.getModel("anthropic", "claude-sonnet-4-5"),
+    model: services.modelRuntime.getModel("anthropic", "claude-sonnet-5-5"),
     customTools: [
       definition,
       {

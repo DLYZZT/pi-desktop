@@ -206,7 +206,13 @@ export interface ModelsConfigSnapshot {
   warnings?: ModelsConfigIssue[];
 }
 
+export type OpenRouterImageSetting =
+  | { provider: string; scope: "provider" }
+  | { provider: string; scope: "model"; index: number; modelId: string }
+  | { provider: string; scope: "override"; modelId: string };
+
 export interface ModelsConfigIssue {
+  openRouterImage?: OpenRouterImageSetting;
   path: string;
   message: string;
 }

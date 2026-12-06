@@ -18,11 +18,20 @@ import {
 } from "react";
 import { SessionSidebar } from "./SessionSidebar";
 import { ChatWindow } from "./ChatWindow";
+import { BranchNavigator } from "./BranchNavigator";
+import type { SessionBranchNavigation } from "@/lib/branch-navigator-model";
 import { SessionInfoPanel } from "./SessionInfoPanel";
 import { SessionPresentationStore } from "@/lib/session-presentation-store";
 import { FileExplorer } from "./FileExplorer";
 import { FileViewer } from "./FileViewer";
 import { TabBar } from "./TabBar";
+import {
+  RightPanelHome,
+  RightPanelToolIcon,
+  RightPanelToolTab,
+  usePanelTabStrip,
+  type RightPanelToolKind,
+} from "./RightPanelTabs";
 import type { SettingsTab } from "./SettingsConfig";
 import { preloadSettingsConfig, scheduleSettingsConfigPreload, SettingsConfig, TerminalDock } from "./DeferredPanels";
 import { useMcpSettingsRequests } from "../hooks/useMcpSettingsRequests";
@@ -37,7 +46,8 @@ import { getFileName } from "@/lib/file-paths";
 import { getSessionDisplayTitle } from "@/lib/session-list";
 import { formatNumber } from "@/lib/locale-format";
 import { beginSessionLoadTrace } from "@/lib/session-performance";
-import { reduceFileTabState } from "@/lib/file-tab-state";
+import { PANEL_HOME_TAB_ID, reduceFileTabState } from "@/lib/file-tab-state";
+import { initialRightPanelTabState, usePersistedRightPanelTools, useProjectPanelTabs } from "@/hooks/useRightPanelTabs";
 import { readSessionIdFromSearch, routerCompat } from "@/lib/router-compat";
 import { SessionProfiler } from "./SessionProfiler";
 import { buildAtMentionText } from "@/lib/file-fuzzy";
@@ -65,6 +75,12 @@ const EXPLORER_TAB_ID = "explorer";
 const BROWSER_TAB_ID = "browser";
 const PROCESSES_TAB_ID = "processes";
 const HERDR_TERMINAL_TAB_ID = "herdr-terminal";
+const RIGHT_PANEL_TOOL_IDS: RightPanelToolKind[] = [
+  EXPLORER_TAB_ID,
+  BROWSER_TAB_ID,
+  PROCESSES_TAB_ID,
+  HERDR_TERMINAL_TAB_ID,
+];
 const HERDR_TERMINAL_PANEL_RATIO = 0.55;
 const HERDR_TERMINAL_EXPANDED_RATIO = 0.72;
 const EMPTY_CHANNELS: ChannelsSnapshot = { accounts: [], statuses: [], pairings: [], bindings: [], activities: [] };
@@ -156,6 +172,7 @@ export function AppShell({
   }, [refreshChannelSnapshot]);
 
   const [activeTopPanel, setActiveTopPanel] = useState<"session" | null>(null);
+  const [branchNavigation, setBranchNavigation] = useState<SessionBranchNavigation | null>(null);
 
   const toggleTopPanel = useCallback(() => {
     if (isMobile) setSidebarOpen(false);
@@ -173,10 +190,12 @@ export function AppShell({
   }, [isMobile]);
 
   // Right panel — file tabs only
-  const [{ tabs: fileTabs, activeTabId: activeFileTabId }, dispatchFileTab] = useReducer(reduceFileTabState, {
-    tabs: [],
-    activeTabId: EXPLORER_TAB_ID,
-  });
+  const [{ tools: openToolTabs, tabs: fileTabs, activeTabId: activeFileTabId }, dispatchFileTab] = useReducer(
+    reduceFileTabState,
+    RIGHT_PANEL_TOOL_IDS,
+    initialRightPanelTabState,
+  );
+  usePersistedRightPanelTools(openToolTabs);
   const [rightPanelOpen, setRightPanelOpen] = useState(false);
   const [rightPanelBounds, setRightPanelBounds] = useState(() =>
     getRightPanelWidthBounds(window.innerWidth, sidebarOpen),
@@ -226,7 +245,7 @@ export function AppShell({
       refreshCount();
       if (event.reason === "created" && event.activateUi) {
         if (isMobile) setSidebarOpen(false);
-        dispatchFileTab({ type: "select", tabId: PROCESSES_TAB_ID });
+        dispatchFileTab({ type: "openTool", toolId: PROCESSES_TAB_ID });
         setRightPanelOpen(true);
       }
     }).then((value) => {
@@ -362,7 +381,7 @@ export function AppShell({
   useEffect(() => {
     const openBrowserTab = (event: Event) => {
       const tabId = (event as CustomEvent<{ tabId?: string }>).detail?.tabId;
-      dispatchFileTab({ type: "select", tabId: BROWSER_TAB_ID });
+      dispatchFileTab({ type: "openTool", toolId: BROWSER_TAB_ID });
       openRightPanel();
       if (tabId) void window.piBridge.browserActivateTab(tabId).catch(() => undefined);
     };
@@ -376,7 +395,7 @@ export function AppShell({
         if (event.type !== "tab-created" || !event.tab.ownerSessionId) return;
         void window.piBridge.browserGetSettings().then((settings) => {
           if (!settings.settings.panel.openOnAgentUse) return;
-          dispatchFileTab({ type: "select", tabId: BROWSER_TAB_ID });
+          dispatchFileTab({ type: "openTool", toolId: BROWSER_TAB_ID });
           openRightPanel();
         });
       }),
@@ -475,6 +494,7 @@ export function AppShell({
 
   const [initialSessionId] = useState<string | null>(() => readSessionIdFromSearch(window.location.search));
   const [activeCwd, setActiveCwd] = useState<string | null>(null);
+  const [activeProjectRoot, setActiveProjectRoot] = useState<string | null>(null);
   // True once the initial ?session= URL param has been resolved (or confirmed absent)
   const [initialSessionRestored, setInitialSessionRestored] = useState<boolean>(() => !initialSessionId);
   // Suppresses sessionKey bump in handleCwdChange during the initial URL restore
@@ -540,6 +560,7 @@ export function AppShell({
   const handleCwdChange = useCallback(
     (cwd: string | null, projectRoot?: string | null) => {
       setActiveCwd(cwd);
+      setActiveProjectRoot(cwd ? (projectRoot ?? cwd) : null);
       // Skip if cwd is null (initial mount) or during the initial URL restore.
       if (!cwd) return;
       if (suppressCwdBumpRef.current) {
@@ -696,23 +717,18 @@ export function AppShell({
     [handleOpenFile, selectedSession?.id],
   );
 
+  // Closing the last tab leaves the pinned home page, from which any panel can be reopened.
   const handleCloseFileTab = useCallback((tabId: string) => {
-    dispatchFileTab({ type: "close", tabId, fallbackTabId: EXPLORER_TAB_ID });
+    if (tabId === HERDR_TERMINAL_TAB_ID) setHerdrTerminalPane(null);
+    dispatchFileTab({ type: "close", tabId, fallbackTabId: PANEL_HOME_TAB_ID });
   }, []);
-
-  const previousFileTabCountRef = useRef(fileTabs.length);
-  useEffect(() => {
-    if (
-      previousFileTabCountRef.current > 0 &&
-      fileTabs.length === 0 &&
-      activeFileTabId !== BROWSER_TAB_ID &&
-      activeFileTabId !== PROCESSES_TAB_ID &&
-      activeFileTabId !== HERDR_TERMINAL_TAB_ID
-    ) {
-      setRightPanelOpen(false);
-    }
-    previousFileTabCountRef.current = fileTabs.length;
-  }, [activeFileTabId, fileTabs.length]);
+  const openRightPanelTool = useCallback((toolId: RightPanelToolKind) => {
+    dispatchFileTab({ type: "openTool", toolId });
+  }, []);
+  const handleMovePanelTab = useCallback((tabId: string, targetTabId: string, after: boolean) => {
+    dispatchFileTab({ type: "move", tabId, targetTabId, after });
+  }, []);
+  const tabStrip = usePanelTabStrip<HTMLDivElement>(handleMovePanelTab);
 
   // Show chat area if a session is selected, or if we have a cwd to start a new session in
   const effectiveNewSessionCwd = newSessionCwd ?? (selectedSession === null && activeCwd ? activeCwd : null);
@@ -721,12 +737,48 @@ export function AppShell({
   const showPlaceholder = initialSessionRestored && !showChat;
 
   const activeFileTab = fileTabs.find((t) => t.id === activeFileTabId) ?? null;
+  const rightPanelToolLabels: Record<RightPanelToolKind, string> = {
+    [EXPLORER_TAB_ID]: t("explorer", "Explorer"),
+    [BROWSER_TAB_ID]: t("browser", "Browser"),
+    [PROCESSES_TAB_ID]: t("processes", "Processes"),
+    [HERDR_TERMINAL_TAB_ID]: t("herdrTerminal", "Herdr Terminal"),
+  };
+  const rightPanelToolDescriptions: Record<RightPanelToolKind, string> = {
+    [EXPLORER_TAB_ID]: t("panelHomeExplorerHint", "Browse the project's files and open them in tabs."),
+    [BROWSER_TAB_ID]: t("panelHomeBrowserHint", "Built-in browser shared with the agent's browser tools."),
+    [PROCESSES_TAB_ID]: t("panelHomeProcessesHint", "Dev servers and watchers started for this project."),
+    [HERDR_TERMINAL_TAB_ID]: t("panelHomeHerdrHint", "Watch or take over a Herdr agent pane."),
+  };
+  const processBadge =
+    managedProcessCount > 0 || managedProcessAttention ? (
+      <span
+        style={{
+          minWidth: 16,
+          height: 16,
+          padding: "0 4px",
+          display: "inline-grid",
+          placeItems: "center",
+          borderRadius: 8,
+          background: managedProcessAttention ? "#dc2626" : "var(--accent)",
+          color: "white",
+          fontSize: 9,
+          fontWeight: 700,
+        }}
+      >
+        {managedProcessCount > 0 ? managedProcessCount : "!"}
+      </span>
+    ) : undefined;
   const explorerCwd = activeCwd ?? selectedSession?.cwd ?? newSessionCwd;
 
-  useEffect(() => {
-    if (!activeCwd || isMobile) return;
-    dispatchFileTab({ type: "select", tabId: EXPLORER_TAB_ID });
-  }, [activeCwd, isMobile]);
+  useProjectPanelTabs({
+    dispatch: dispatchFileTab,
+    fileTabs,
+    activeTabId: activeFileTabId,
+    activeCwd,
+    activeProjectRoot,
+    explorerTabId: EXPLORER_TAB_ID,
+    selectExplorerOnCwdChange: !isMobile,
+  });
 
   const sidebarContent = (
     <>
@@ -888,6 +940,7 @@ export function AppShell({
         {/* Left sidebar */}
         <div
           className={`sidebar-container${sidebarOpen ? " sidebar-open" : " sidebar-closed"}${mobileSidebarReady ? "" : " sidebar-mobile-pending"}`}
+          inert={!sidebarOpen}
           style={{
             background: "var(--bg-panel)",
             borderRight: "1px solid var(--border)",
@@ -912,7 +965,7 @@ export function AppShell({
           }}
         >
           {/* Top bar with sidebar toggle */}
-          <div
+          <header
             style={{
               display: "flex",
               alignItems: "center",
@@ -1048,6 +1101,17 @@ export function AppShell({
                 </svg>
               )}
             </button>
+            {branchNavigation && branchNavigation.sessionId === selectedSession?.id && (
+              <div className="flex shrink-0 items-center self-stretch">
+                <BranchNavigator
+                  key={branchNavigation.sessionId}
+                  tree={branchNavigation.tree}
+                  activeLeafId={branchNavigation.activeLeafId}
+                  onLeafChange={branchNavigation.onLeafChange}
+                  onOpen={() => setActiveTopPanel(null)}
+                />
+              </div>
+            )}
             {selectedSession && !isMobile && (
               <div
                 role="heading"
@@ -1083,7 +1147,7 @@ export function AppShell({
                 rightInset={!selectedSession && !rightPanelOpen ? 44 : 0}
                 onOpenTerminal={(pane) => {
                   setHerdrTerminalPane(pane);
-                  dispatchFileTab({ type: "select", tabId: HERDR_TERMINAL_TAB_ID });
+                  dispatchFileTab({ type: "openTool", toolId: HERDR_TERMINAL_TAB_ID });
                   openRightPanel();
                 }}
               />
@@ -1096,7 +1160,7 @@ export function AppShell({
               rightPanelOpen={rightPanelOpen}
               isMobile={isMobile}
             />
-          </div>
+          </header>
 
           {/* Chat content */}
           <div style={{ flex: 1, overflow: "hidden", position: "relative" }}>
@@ -1104,6 +1168,7 @@ export function AppShell({
               <SessionProfiler key={sessionKey} id="ChatWindow">
                 <ChatWindow
                   session={selectedSession}
+                  onBranchDataChange={setBranchNavigation}
                   newSessionCwd={effectiveNewSessionCwd}
                   onAgentEnd={handleAgentEnd}
                   onSessionCreated={handleSessionCreated}
@@ -1182,7 +1247,9 @@ export function AppShell({
 
         {/* Right panel: Browser, Explorer, managed processes and file previews */}
         <div
+          id="workspace-right-panel"
           className={`right-panel-container${rightPanelOpen ? " right-panel-open" : " right-panel-closed"}${rightPanelResizing ? " right-panel-resizing" : ""}`}
+          inert={!rightPanelOpen}
           style={
             {
               display: "flex",
@@ -1225,155 +1292,71 @@ export function AppShell({
           >
             <button
               type="button"
-              onClick={() => dispatchFileTab({ type: "select", tabId: EXPLORER_TAB_ID })}
-              aria-pressed={activeFileTabId === EXPLORER_TAB_ID}
+              onClick={() => dispatchFileTab({ type: "select", tabId: PANEL_HOME_TAB_ID })}
+              aria-pressed={activeFileTabId === PANEL_HOME_TAB_ID}
+              title={t("panelHome", "Home")}
+              aria-label={t("panelHome", "Home")}
+              className="right-panel-home-tab"
               style={{
+                position: "relative",
                 display: "flex",
                 alignItems: "center",
-                gap: 6,
+                justifyContent: "center",
+                width: 38,
                 height: 36,
-                padding: "0 12px",
+                padding: 0,
                 flexShrink: 0,
-                background: activeFileTabId === EXPLORER_TAB_ID ? "var(--bg)" : "var(--bg-panel)",
+                background: activeFileTabId === PANEL_HOME_TAB_ID ? "var(--bg)" : "var(--bg-panel)",
                 border: "none",
                 borderRight: "1px solid var(--border)",
-                color: activeFileTabId === EXPLORER_TAB_ID ? "var(--text)" : "var(--text-muted)",
+                color: activeFileTabId === PANEL_HOME_TAB_ID ? "var(--text)" : "var(--text-muted)",
                 cursor: "pointer",
-                fontSize: 12,
-                fontWeight: activeFileTabId === EXPLORER_TAB_ID ? 500 : 400,
               }}
             >
-              <svg
-                width="13"
-                height="13"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M3 5a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
-              </svg>
-              {t("explorer", "Explorer")}
-            </button>
-            <button
-              type="button"
-              onClick={() => dispatchFileTab({ type: "select", tabId: BROWSER_TAB_ID })}
-              aria-pressed={activeFileTabId === BROWSER_TAB_ID}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 6,
-                height: 36,
-                padding: "0 12px",
-                flexShrink: 0,
-                background: activeFileTabId === BROWSER_TAB_ID ? "var(--bg)" : "var(--bg-panel)",
-                border: "none",
-                borderRight: "1px solid var(--border)",
-                color: activeFileTabId === BROWSER_TAB_ID ? "var(--text)" : "var(--text-muted)",
-                cursor: "pointer",
-                fontSize: 12,
-                fontWeight: activeFileTabId === BROWSER_TAB_ID ? 500 : 400,
-              }}
-            >
-              <svg
-                width="13"
-                height="13"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <circle cx="12" cy="12" r="9" />
-                <path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18" />
-              </svg>
-              {t("browser", "Browser")}
-            </button>
-            <button
-              type="button"
-              onClick={() => dispatchFileTab({ type: "select", tabId: PROCESSES_TAB_ID })}
-              aria-pressed={activeFileTabId === PROCESSES_TAB_ID}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 6,
-                height: 36,
-                padding: "0 12px",
-                flexShrink: 0,
-                background: activeFileTabId === PROCESSES_TAB_ID ? "var(--bg)" : "var(--bg-panel)",
-                border: "none",
-                borderRight: "1px solid var(--border)",
-                color: activeFileTabId === PROCESSES_TAB_ID ? "var(--text)" : "var(--text-muted)",
-                cursor: "pointer",
-                fontSize: 12,
-                fontWeight: activeFileTabId === PROCESSES_TAB_ID ? 500 : 400,
-              }}
-            >
-              <svg
-                width="13"
-                height="13"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <rect x="3" y="4" width="18" height="16" rx="2" />
-                <path d="m7 9 3 3-3 3M13 15h4" />
-              </svg>
-              {t("processes", "Processes")}
-              {(managedProcessCount > 0 || managedProcessAttention) && (
+              <RightPanelToolIcon kind="home" size={14} />
+              {!openToolTabs.includes(PROCESSES_TAB_ID) && (managedProcessCount > 0 || managedProcessAttention) && (
                 <span
+                  aria-label={t("processes", "Processes")}
                   style={{
-                    minWidth: 16,
-                    height: 16,
-                    padding: "0 4px",
-                    display: "inline-grid",
-                    placeItems: "center",
-                    borderRadius: 8,
+                    position: "absolute",
+                    top: 8,
+                    right: 8,
+                    width: 6,
+                    height: 6,
+                    borderRadius: "50%",
                     background: managedProcessAttention ? "#dc2626" : "var(--accent)",
-                    color: "white",
-                    fontSize: 9,
-                    fontWeight: 700,
                   }}
-                >
-                  {managedProcessCount > 0 ? managedProcessCount : "!"}
-                </span>
+                />
               )}
             </button>
-            <button
-              type="button"
-              onClick={() => dispatchFileTab({ type: "select", tabId: HERDR_TERMINAL_TAB_ID })}
-              aria-pressed={activeFileTabId === HERDR_TERMINAL_TAB_ID}
+            <div
+              ref={tabStrip.ref}
+              onScroll={tabStrip.onScroll}
+              onWheel={tabStrip.onWheel}
+              className="right-panel-tab-strip"
               style={{
+                flex: 1,
+                minWidth: 0,
                 display: "flex",
-                alignItems: "center",
-                gap: 6,
-                height: 36,
-                padding: "0 12px",
-                flexShrink: 0,
-                background: activeFileTabId === HERDR_TERMINAL_TAB_ID ? "var(--bg)" : "var(--bg-panel)",
-                border: "none",
-                borderRight: "1px solid var(--border)",
-                color: activeFileTabId === HERDR_TERMINAL_TAB_ID ? "var(--text)" : "var(--text-muted)",
-                cursor: "pointer",
-                fontSize: 12,
-                fontWeight: activeFileTabId === HERDR_TERMINAL_TAB_ID ? 500 : 400,
+                overflowX: "auto",
+                overflowY: "hidden",
+                ...tabStrip.style,
               }}
             >
-              <span aria-hidden="true">›_</span>
-              {t("herdrTerminal", "Herdr Terminal")}
-            </button>
-            <div style={{ flex: 1, overflow: "hidden" }}>
+              {openToolTabs.map((toolId) => (
+                <RightPanelToolTab
+                  key={toolId}
+                  kind={toolId as RightPanelToolKind}
+                  label={rightPanelToolLabels[toolId as RightPanelToolKind]}
+                  active={activeFileTabId === toolId}
+                  badge={toolId === PROCESSES_TAB_ID ? processBadge : undefined}
+                  onSelect={() => dispatchFileTab({ type: "select", tabId: toolId })}
+                  onClose={() => handleCloseFileTab(toolId)}
+                />
+              ))}
               <TabBar
                 tabs={fileTabs}
+                projectRoot={activeProjectRoot ?? activeCwd ?? undefined}
                 activeTabId={activeFileTabId}
                 onSelectTab={(tabId) => dispatchFileTab({ type: "select", tabId })}
                 onCloseTab={handleCloseFileTab}
@@ -1437,7 +1420,7 @@ export function AppShell({
             ) : activeFileTabId === PROCESSES_TAB_ID ? (
               <ProcessPanel
                 onActiveCountChange={setManagedProcessCount}
-                onOpenBrowser={() => dispatchFileTab({ type: "select", tabId: BROWSER_TAB_ID })}
+                onOpenBrowser={() => dispatchFileTab({ type: "openTool", toolId: BROWSER_TAB_ID })}
               />
             ) : activeFileTabId === HERDR_TERMINAL_TAB_ID ? (
               <TerminalDock
@@ -1479,24 +1462,24 @@ export function AppShell({
                 sourceSessionId={activeFileTab.sourceSessionId}
               />
             ) : (
-              <div
-                style={{
-                  height: "100%",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  color: "var(--text-dim)",
-                  fontSize: 12,
-                }}
-              >
-                {t("selectRightPanelContent", "Select Browser, Explorer, Processes or open a file")}
-              </div>
+              <RightPanelHome
+                items={RIGHT_PANEL_TOOL_IDS.map((kind) => ({
+                  kind,
+                  label: rightPanelToolLabels[kind],
+                  description: rightPanelToolDescriptions[kind],
+                  open: openToolTabs.includes(kind),
+                  badge: kind === PROCESSES_TAB_ID ? processBadge : undefined,
+                }))}
+                onOpen={openRightPanelTool}
+              />
             )}
           </div>
         </div>
       </div>
       {/* File panel toggle — always visible at top-right */}
       <button
+        aria-controls="workspace-right-panel"
+        aria-expanded={rightPanelOpen}
         onClick={handleRightPanelToggle}
         title={rightPanelOpen ? t("hideFilePanel", "Hide file panel") : t("showFilePanel", "Show file panel")}
         aria-label={rightPanelOpen ? t("hideFilePanel", "Hide file panel") : t("showFilePanel", "Show file panel")}

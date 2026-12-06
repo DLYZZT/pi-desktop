@@ -30,3 +30,10 @@ export function parseBundledToolTargets(argv, { platform = process.platform, arc
   }
   return unique;
 }
+
+export function packagesTargetResources(config, directory) {
+  return Object.entries({ mac: "darwin", win: "win32", linux: "linux" }).every(([section, platform]) => {
+    const target = directory + "/" + platform + "-${arch}";
+    return config[section]?.extraResources?.some((entry) => entry.from === "build/" + target && entry.to === target);
+  });
+}

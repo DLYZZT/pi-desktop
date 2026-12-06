@@ -60,7 +60,7 @@ for (const custom of [false, true])
   test(`repair and reload restore the configured endpoint for ${custom ? "a saved custom model" : "a builtin model override"}`, async (t) => {
     const root = mkdtempSync(path.join(tmpdir(), "pi-model-config-recovery-"));
     const provider = custom ? "fixture" : "anthropic",
-      id = custom ? "saved-model" : "claude-sonnet-4-5";
+      id = custom ? "saved-model" : "claude-sonnet-5-5";
     const config = {
       providers: {
         broken: {

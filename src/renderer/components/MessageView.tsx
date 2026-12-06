@@ -46,8 +46,6 @@ interface Props {
   onFork?: (entryId: string) => void;
   forking?: boolean;
   onNavigate?: (entryId: string) => void;
-  prevAssistantEntryId?: string;
-  onEditContent?: (content: string) => void;
   showTimestamp?: boolean;
   prevTimestamp?: number;
   onLoadDeferredContent?: LoadDeferredContent;
@@ -68,8 +66,6 @@ export const MessageView = memo(function MessageView({
   onFork,
   forking,
   onNavigate,
-  prevAssistantEntryId,
-  onEditContent,
   showTimestamp,
   prevTimestamp,
   onLoadDeferredContent,
@@ -85,8 +81,6 @@ export const MessageView = memo(function MessageView({
         onFork={onFork}
         forking={forking}
         onNavigate={onNavigate}
-        prevAssistantEntryId={prevAssistantEntryId}
-        onEditContent={onEditContent}
         onLoadDeferredContent={onLoadDeferredContent}
       />
     );
@@ -149,8 +143,6 @@ function UserMessageView({
   onFork,
   forking,
   onNavigate,
-  prevAssistantEntryId,
-  onEditContent,
   onLoadDeferredContent,
 }: {
   message: UserMessage;
@@ -160,8 +152,6 @@ function UserMessageView({
   onFork?: (entryId: string) => void;
   forking?: boolean;
   onNavigate?: (entryId: string) => void;
-  prevAssistantEntryId?: string;
-  onEditContent?: (content: string) => void;
   onLoadDeferredContent?: LoadDeferredContent;
 }) {
   const { t } = useI18n();
@@ -195,13 +185,12 @@ function UserMessageView({
       : content;
   const skillCommand = skillInvocation ? skillInvocationCommandText(content) : null;
   const copyableContent = isChannelAttachmentPlaceholder ? attachmentCopyContent : (skillCommand ?? visibleContent);
-  const editableContent = skillCommand ?? content;
 
   const time = formatTime(message.timestamp);
   const messageSource = message.channelSource ?? "local";
   const bubbleStyle = getUserBubbleStyle(message.channelSource, isDark);
   const canFork = !!entryId && !!onFork;
-  const canNavigate = !!prevAssistantEntryId && !!onNavigate;
+  const canNavigate = !!entryId && !!onNavigate;
 
   const copyContent = () => void copy(copyableContent);
 
@@ -363,8 +352,7 @@ function UserMessageView({
               <button
                 type="button"
                 onClick={() => {
-                  onNavigate!(prevAssistantEntryId!);
-                  onEditContent?.(editableContent);
+                  onNavigate!(entryId!);
                 }}
                 title={t("chatEditFromHereHint", "Edit from here — branches within this session")}
                 style={{

@@ -43,9 +43,9 @@ const zero = {
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 };
 const requestCode = (prompt = "paint") =>
-  `const available=await models.getAvailableOfType("image"); const model=available.find(m=>m.id==="fixture-paint"); const r=await models.generateImages(model,{input:[{type:"text",text:${JSON.stringify(prompt)}}]}); if(r.stopReason!=="stop")throw Error(r.errorMessage); for(const b of r.output)if(b.type==="image")image(b); text("IMAGE_DONE");`;
+  `const available=await models.getAvailableOfType("image"); const model=available.find(m=>m.id==="fixture-paint"); const r=await models.generateImages(model,{input:[{type:"text",text:${JSON.stringify(prompt)}}]}, {aspectRatio:"16:9", size:"2K"}); if(r.stopReason!=="stop")throw Error(r.errorMessage); for(const b of r.output)if(b.type==="image")image(b); text("IMAGE_DONE");`;
 
-async function fixture(t, { source = "local", allowed = true } = {}) {
+async function fixture(t, { source = "local", allowed = true, api = "openrouter-chat-images" } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "pi-desktop-images-"));
   const requests = [],
     entered = createDeferred(),
@@ -54,7 +54,7 @@ async function fixture(t, { source = "local", allowed = true } = {}) {
     const parts = [];
     for await (const chunk of req) parts.push(chunk);
     const body = JSON.parse(Buffer.concat(parts).toString());
-    requests.push({ body, authorization: req.headers.authorization });
+    requests.push({ path: req.url, body, authorization: req.headers.authorization });
     entered.resolve();
     if (JSON.stringify(body).includes("hold")) {
       res.on("close", () => closed.resolve());
@@ -69,6 +69,7 @@ async function fixture(t, { source = "local", allowed = true } = {}) {
     res.writeHead(200, { "content-type": "application/json" }).end(
       JSON.stringify({
         id: "fixture",
+        ...(req.url === "/v1/images" ? { data: [{ b64_json: png, media_type: "image/png" }] } : {}),
         choices: [
           {
             message: {
@@ -78,7 +79,13 @@ async function fixture(t, { source = "local", allowed = true } = {}) {
             },
           },
         ],
-        usage: { prompt_tokens: 4, completion_tokens: 8 },
+        usage: {
+          prompt_tokens: 4,
+          completion_tokens: 8,
+          completion_tokens_details: { reasoning_tokens: 2, image_tokens: 5 },
+          cost: 0.01234,
+          is_byok: false,
+        },
       }),
     );
   });
@@ -110,7 +117,7 @@ async function fixture(t, { source = "local", allowed = true } = {}) {
         type: "image",
         id: "fixture-paint",
         name: "Fixture painter",
-        api: "openrouter-images",
+        api,
         input: ["text", "image"],
         output: ["image"],
         cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
@@ -188,34 +195,49 @@ async function run(f, code, id = "image-call") {
     .at(-1)?.message;
 }
 
-test("Codemode images use real SDK HTTP transport, persist original nested input/results and count usage once", async (t) => {
-  const f = await fixture(t);
-  const result = await run(f, requestCode());
-  assert.equal(result.isError, false, JSON.stringify(result.content));
-  assert.equal(f.requests.length, 1);
-  assert.equal(f.requests[0].authorization, "Bearer fixture-image-key");
-  assert.ok(result.content.some((b) => b.type === "image" && b.data === png));
-  assert.equal(result.usage.input, 4);
-  assert.equal(result.usage.output, 8);
-  const records = (await f.history.query({ includeContent: true })).records;
-  const child = records.find((r) => r.toolName === "models.generateImages");
-  assert.equal(child.status, "succeeded");
-  assert.equal(child.parentToolCallId, "image-call");
-  assert.equal(child.arguments.value.input[0].text, "paint");
-  assert.ok(child.result.value.content.some((b) => b.type === "image" && b.data === png));
-  assert.equal(
-    buildSessionStats(f.manager.getEntries(), { sessionId: f.manager.getSessionId() }).cost,
-    result.usage.cost.total,
-  );
-  const imagePath = result.content
-    .filter((b) => b.type === "text")
-    .map((b) => b.text)
-    .join("\n")
-    .match(/Image saved to (.+?\.png)/)?.[1];
-  assert.ok(imagePath && existsSync(imagePath));
-  rmSync(imagePath);
-  assert.ok(readFileSync(f.manager.getSessionFile(), "utf8").includes(png));
-});
+for (const api of ["openrouter-chat-images", "openrouter-images"]) {
+  test(`Codemode ${api} sends image options and counts the reported usage once`, async (t) => {
+    const f = await fixture(t, { api });
+    const result = await run(f, requestCode());
+    assert.equal(result.isError, false, JSON.stringify(result.content));
+    assert.equal(f.requests.length, 1);
+    const request = f.requests[0];
+    if (api === "openrouter-chat-images") {
+      assert.equal(request.path, "/v1/chat/completions");
+      assert.deepEqual(request.body.image_config, { aspect_ratio: "16:9", image_size: "2K" });
+    } else {
+      assert.equal(request.path, "/v1/images");
+      assert.equal(request.body.aspect_ratio, "16:9");
+      assert.equal(request.body.resolution, "2K");
+    }
+    assert.equal(f.requests[0].authorization, "Bearer fixture-image-key");
+    assert.ok(result.content.some((b) => b.type === "image" && b.data === png));
+    assert.equal(result.usage.input, 4);
+    assert.equal(result.usage.output, 8);
+    const records = (await f.history.query({ includeContent: true })).records;
+    const child = records.find((r) => r.toolName === "models.generateImages");
+    assert.equal(child.status, "succeeded");
+    const imageUsage = child.result.value.details.usage;
+    assert.equal(imageUsage.reasoning, 2);
+    assert.equal(imageUsage.imageOutput, 5);
+    assert.equal(imageUsage.cost.total, 0.01234);
+    assert.equal(child.parentToolCallId, "image-call");
+    assert.equal(child.arguments.value.input[0].text, "paint");
+    assert.ok(child.result.value.content.some((b) => b.type === "image" && b.data === png));
+    assert.equal(
+      buildSessionStats(f.manager.getEntries(), { sessionId: f.manager.getSessionId() }).cost,
+      result.usage.cost.total,
+    );
+    const imagePath = result.content
+      .filter((b) => b.type === "text")
+      .map((b) => b.text)
+      .join("\n")
+      .match(/Image saved to (.+?\.png)/)?.[1];
+    assert.ok(imagePath && existsSync(imagePath));
+    rmSync(imagePath);
+    assert.ok(readFileSync(f.manager.getSessionFile(), "utf8").includes(png));
+  });
+}
 
 test("image API failures and denied permissions preserve the child state without making unauthorized requests", async (t) => {
   const f = await fixture(t);

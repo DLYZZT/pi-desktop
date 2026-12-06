@@ -114,3 +114,36 @@ test("Kimi Code overrides from before Chat Completions are reported as non-block
     ["/providers/kimi-coding/api"],
   );
 });
+
+test("image API compatibility warnings identify individual models, defaults and escaped override paths", async () => {
+  const { inspectModelsConfigCompatibility } = await import("./models-config-validation.ts");
+  const config = {
+    providers: {
+      "proxy/x": {
+        api: "openrouter-images",
+        models: [
+          { id: "inherit" },
+          { id: "old", api: "openrouter-images" },
+          { id: "new", api: "openrouter-chat-images" },
+        ],
+        modelOverrides: { "a/b": { api: "openrouter-images" } },
+      },
+    },
+  };
+  const before = JSON.stringify(config);
+  const warnings = inspectModelsConfigCompatibility(config);
+  assert.deepEqual(
+    warnings.map((x) => x.path),
+    [
+      "/providers/proxy~1x/api",
+      "/providers/proxy~1x/models/0/api",
+      "/providers/proxy~1x/models/1/api",
+      "/providers/proxy~1x/modelOverrides/a~1b/api",
+    ],
+  );
+  assert.deepEqual(
+    warnings.map((x) => x.openRouterImage.modelId),
+    [undefined, "inherit", "old", "a/b"],
+  );
+  assert.equal(JSON.stringify(config), before);
+});

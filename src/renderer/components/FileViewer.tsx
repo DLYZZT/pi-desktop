@@ -389,11 +389,22 @@ function ImageViewer({ filePath, cwd, sourceSessionId }: Props) {
           color: "var(--text-dim)",
           background: "var(--bg)",
           flexShrink: 0,
-          overflowX: "auto",
+          // Wrap onto a second row instead of scrolling, so actions stay reachable in a narrow panel.
+          flexWrap: "wrap",
+          rowGap: 4,
           whiteSpace: "nowrap",
         }}
       >
-        <span style={{ fontFamily: "var(--font-mono)" }} title={filePath}>
+        <span
+          style={{
+            fontFamily: "var(--font-mono)",
+            flex: "1 1 80px",
+            minWidth: 0,
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+          }}
+          title={filePath}
+        >
           {getRelativeFilePath(filePath, cwd)}
         </span>
         <span style={{ marginLeft: "auto" }}>{ext || "image"}</span>
@@ -507,11 +518,22 @@ function AudioViewer({ filePath, cwd, sourceSessionId }: Props) {
           color: "var(--text-dim)",
           background: "var(--bg)",
           flexShrink: 0,
-          overflowX: "auto",
+          // Wrap onto a second row instead of scrolling, so actions stay reachable in a narrow panel.
+          flexWrap: "wrap",
+          rowGap: 4,
           whiteSpace: "nowrap",
         }}
       >
-        <span style={{ fontFamily: "var(--font-mono)" }} title={filePath}>
+        <span
+          style={{
+            fontFamily: "var(--font-mono)",
+            flex: "1 1 80px",
+            minWidth: 0,
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+          }}
+          title={filePath}
+        >
           {getRelativeFilePath(filePath, cwd)}
         </span>
         <span style={{ marginLeft: "auto" }}>{ext || "audio"}</span>
@@ -674,12 +696,21 @@ function DocumentViewer({ filePath, cwd, sourceSessionId }: Props) {
           color: "var(--text-dim)",
           background: "var(--bg)",
           flexShrink: 0,
-          overflowX: "auto",
+          // Wrap onto a second row instead of scrolling, so actions stay reachable in a narrow panel.
+          flexWrap: "wrap",
+          rowGap: 4,
           whiteSpace: "nowrap",
         }}
       >
         <span
-          style={{ fontFamily: "var(--font-mono)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+          style={{
+            fontFamily: "var(--font-mono)",
+            flex: "1 1 80px",
+            minWidth: 0,
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
+          }}
           title={filePath}
         >
           {getRelativeFilePath(filePath, cwd)}
@@ -896,11 +927,22 @@ function TextFileViewer({ filePath, cwd, sourceSessionId }: Props) {
           color: "var(--text-dim)",
           background: "var(--bg)",
           flexShrink: 0,
-          overflowX: "auto",
+          // Wrap onto a second row instead of scrolling, so actions stay reachable in a narrow panel.
+          flexWrap: "wrap",
+          rowGap: 4,
           whiteSpace: "nowrap",
         }}
       >
-        <span style={{ fontFamily: "var(--font-mono)" }} title={filePath}>
+        <span
+          style={{
+            fontFamily: "var(--font-mono)",
+            flex: "1 1 80px",
+            minWidth: 0,
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+          }}
+          title={filePath}
+        >
           {getRelativeFilePath(filePath, cwd)}
         </span>
         <span style={{ marginLeft: "auto" }}>{data.language}</span>

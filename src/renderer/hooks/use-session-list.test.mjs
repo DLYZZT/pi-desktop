@@ -115,8 +115,10 @@ async function mount(
     throw new Error("Sidebar must use typed RPC");
   });
   let current, renderer;
-  const deleted = [];
+  const deleted = [],
+    newSessions = [];
   const onSessionDeleted = (id) => deleted.push(id);
+  const onNewSession = (_id, cwd) => newSessions.push(cwd);
   const onSelectSession = () => {};
   const onCwdChange = (cwd, projectRoot) => {
     selectedDirectories.push(cwd);
@@ -131,6 +133,7 @@ async function mount(
           selectedCwd,
           onSelectSession,
           onSessionDeleted,
+          onNewSession,
           onCwdChange,
         })
       : null;
@@ -159,6 +162,7 @@ async function mount(
     requests,
     sources,
     deleted,
+    newSessions,
     storage,
     alerts,
     selectedDirectories,
@@ -321,7 +325,7 @@ test("running subscriptions installed after unmount are released once", async (t
 test("custom and native directory choices use canonical RPC results and preserve validation failures", async (t) => {
   const fixture = await mount(t, { sidebar: true });
   await fixture.reply(0, response([session("one")]));
-  await fixture.click("/project");
+  await fixture.click("Open project");
   await fixture.click("Custom path…");
   const input = () =>
     fixture.renderer.root.find((node) => node.type === "input" && node.props.placeholder === "/path/to/project");
@@ -329,7 +333,7 @@ test("custom and native directory choices use canonical RPC results and preserve
   await act(async () => input().props.onKeyDown({ key: "Enter", preventDefault() {} }));
   assert.deepEqual(fixture.next("system.validateCwd").params, { path: "/typed path" });
   const previous = [...fixture.selectedDirectories];
-  await fixture.replyRpc("system.validateCwd", { ok: false, error: "Not a directory" });
+  await fixture.replyRpc("system.validateCwd", { ok: false, reason: "not-directory", error: "Not a directory" });
   assert.deepEqual(fixture.selectedDirectories, previous);
   assert.match(JSON.stringify(fixture.renderer.toJSON()), /Not a directory/);
   await act(async () => input().props.onChange({ target: { value: "/typed path " } }));
@@ -337,13 +341,13 @@ test("custom and native directory choices use canonical RPC results and preserve
   assert.deepEqual(fixture.next("system.validateCwd").params, { path: "/typed path " });
   await fixture.replyRpc("system.validateCwd", { ok: true, path: "/canonical" });
   assert.equal(fixture.selectedDirectories.at(-1), "/canonical");
-  await fixture.click("/canonical");
+  await fixture.click("Open project");
   fixture.directoryChoices.push("/chosen with spaces");
   await fixture.click("Browse folder…");
   assert.deepEqual(fixture.next("system.validateCwd").params, { path: "/chosen with spaces" });
   await fixture.replyRpc("system.validateCwd", { ok: true, path: "/chosen-canonical" });
   assert.equal(fixture.selectedDirectories.at(-1), "/chosen-canonical");
-  await fixture.click("/chosen-canonical");
+  await fixture.click("Open project");
   const count = fixture.mutations.length;
   await fixture.click("Browse folder…");
   assert.equal(fixture.mutations.length, count, "cancelled picker must not validate or change cwd");
@@ -498,4 +502,108 @@ test("toolchain project invalidation refreshes worktrees and session grouping wi
     session: { ...session("one", "renamed"), projectRoot: "/canonical/project" },
   });
   assert.equal(reads.length, 2, "ordinary message and title changes do not refetch worktrees");
+});
+
+async function revealProjectActions(fixture, projectTitle, how = "onMouseEnter") {
+  const toggle = fixture.renderer.root.find(
+    (node) => node.type === "button" && node.props.id && node.props.title === projectTitle,
+  );
+  await act(async () => toggle.parent.props[how]({ currentTarget: { contains: () => false }, relatedTarget: null }));
+}
+
+test("sessions are grouped per project with collapsible headings and per-project new sessions", async (t) => {
+  const fixture = await mount(t, { sidebar: true });
+  const other = (id) => ({
+    ...session(id),
+    cwd: "/work/other",
+    projectRoot: "/work/other",
+    modified: "2026-09-27T00:00:00Z",
+  });
+  await fixture.reply(0, response([session("one"), other("two"), other("three")]));
+  const headings = () =>
+    fixture.renderer.root
+      .findAll((node) => node.type === "button" && node.props["aria-expanded"] !== undefined && node.props.id)
+      .map((node) => node.props.title);
+  assert.deepEqual(headings(), ["/work/other", "/project"], "most recently active project first");
+  const sessionRows = () =>
+    fixture.renderer.root
+      .findAll((node) => node.type === "button" && Object.hasOwn(node.props, "aria-current"))
+      .map((node) => node.props["aria-label"]);
+  assert.deepEqual(sessionRows().sort(), ["one", "three", "two"]);
+
+  await fixture.click("/project");
+  assert.deepEqual(sessionRows().sort(), ["three", "two"], "collapsed project hides its sessions");
+  assert.deepEqual(JSON.parse(fixture.storage.get("pi-desktop:collapsedProjects")), ["/project"]);
+
+  assert.equal(
+    fixture.renderer.root.findAll((node) => node.props["aria-label"] === "New session in other").length,
+    0,
+    "hidden header actions are not rendered",
+  );
+  await revealProjectActions(fixture, "/work/other", "onFocus");
+  await fixture.click("New session in other");
+  assert.equal(fixture.newSessions.at(-1), "/work/other");
+  assert.equal(fixture.selectedDirectories.at(-1), "/work/other");
+
+  await revealProjectActions(fixture, "/project");
+  await fixture.click("New session in project");
+  assert.equal(fixture.newSessions.at(-1), "/project");
+  assert.deepEqual(sessionRows().sort(), ["one", "three", "two"], "starting a session expands its project");
+});
+
+test("pinned projects sort first and pinned sessions move to their own section", async (t) => {
+  const fixture = await mount(t, { sidebar: true });
+  const other = (id) => ({
+    ...session(id),
+    cwd: "/work/other",
+    projectRoot: "/work/other",
+    modified: "2026-09-27T00:00:00Z",
+  });
+  await fixture.reply(0, response([session("one"), other("two"), other("three")]));
+  const headings = () =>
+    fixture.renderer.root
+      .findAll((node) => node.type === "button" && node.props["aria-expanded"] !== undefined && node.props.id)
+      .map((node) => node.props.title);
+  assert.equal(
+    fixture.renderer.root.findAll((node) => node.props.title === "2 projects" && node.type === "span").length,
+    1,
+  );
+
+  await revealProjectActions(fixture, "/project");
+  await fixture.click("Pin project");
+  assert.deepEqual(headings(), ["/project", "/work/other"]);
+  assert.deepEqual(JSON.parse(fixture.storage.get("pi-desktop:pinnedProjects")), ["/project"]);
+
+  await fixture.click("Session actions for two");
+  await fixture.click("Pin");
+  assert.deepEqual(JSON.parse(fixture.storage.get("pi-desktop:pinnedSessions")), ["two"]);
+  const pinned = fixture.renderer.root.find(
+    (node) => node.type === "section" && node.props["aria-labelledby"] === "pinned-sessions-heading",
+  );
+  const rows = (root) =>
+    root
+      .findAll((node) => node.type === "button" && Object.hasOwn(node.props, "aria-current"))
+      .map((node) => node.props["aria-label"]);
+  assert.deepEqual(rows(pinned), ["two"]);
+  assert.equal(rows(fixture.renderer.root).filter((label) => label === "two").length, 1, "not listed twice");
+
+  await fixture.click("Session actions for three");
+  await fixture.click("Pin");
+  assert.ok(headings().includes("/work/other"), "a project with only pinned sessions keeps its own header");
+  assert.ok(fixture.renderer.root.find((node) => node.type === "span" && node.props.title === "2 projects"));
+  assert.match(JSON.stringify(fixture.renderer.toJSON()), /Sessions are shown under Pinned/);
+  await revealProjectActions(fixture, "/work/other");
+  await fixture.click("New session in other");
+  assert.equal(fixture.newSessions.at(-1), "/work/other");
+  await fixture.click("Session actions for three");
+  await fixture.click("Unpin");
+  await fixture.click("Session actions for two");
+  await fixture.click("Unpin");
+  assert.deepEqual(JSON.parse(fixture.storage.get("pi-desktop:pinnedSessions")), []);
+
+  await fixture.click("Include message text");
+  assert.equal(
+    fixture.renderer.root.find((node) => node.props["aria-label"] === "Include message text").props["aria-pressed"],
+    true,
+  );
 });

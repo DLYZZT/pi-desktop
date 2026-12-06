@@ -38,9 +38,15 @@ const {
     export {captureExecutionOutput} from "./execution-output"; export {needsTranscriptRefresh,branchTranscriptNotices} from "./transcript-notices";`,
   },
 });
-function directories(t) {
+function directories(t, beforeRemove) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "pi-161-test-"));
-  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  t.after(async () => {
+    try {
+      await beforeRemove?.();
+    } finally {
+      await fs.promises.rm(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+  });
   const cwd = path.join(base, "project"),
     agentDir = path.join(base, "agent");
   fs.mkdirSync(path.join(cwd, ".pi"), { recursive: true });
@@ -281,7 +287,8 @@ test("failed Bash spill preserves an incomplete output reason without manufactur
 });
 
 test("all four desktop extension dialog entries carry the category and a cached render array is snapshotted", async (t) => {
-  const { cwd, agentDir } = directories(t);
+  let wrapper;
+  const { cwd, agentDir } = directories(t, () => wrapper?.dispose());
   let ui;
   const { session } = await createAgentSessionFromServices({
     services: await createDesktopAgentSessionServices({
@@ -303,9 +310,8 @@ test("all four desktop extension dialog entries carry the category and a cached 
     ui = bindings.uiContext;
     return originalBind(bindings);
   };
-  const wrapper = new AgentSessionWrapper(session, [], () => {});
+  wrapper = new AgentSessionWrapper(session, [], () => {});
   wrapper.start();
-  t.after(() => wrapper.dispose());
   await wrapper.send({ type: "get_tools" });
   const events = [];
   wrapper.onEvent((e) => events.push(e));
@@ -534,7 +540,8 @@ test(
   "stopping an extension command denies its pending and subsequent prompts and allows a fresh command",
   { timeout: 8_000 },
   async (t) => {
-    const { cwd, agentDir } = directories(t);
+    let wrapper;
+    const { cwd, agentDir } = directories(t, () => wrapper?.dispose());
     fs.writeFileSync(
       path.join(agentDir, "models.json"),
       JSON.stringify({
@@ -590,9 +597,8 @@ test(
       sessionManager: SessionManager.inMemory(cwd),
       tools: [],
     });
-    const wrapper = new AgentSessionWrapper(session);
+    wrapper = new AgentSessionWrapper(session);
     wrapper.start();
-    t.after(() => wrapper.dispose());
     const opened = Promise.withResolvers(),
       firstDone = Promise.withResolvers(),
       nextDone = Promise.withResolvers();

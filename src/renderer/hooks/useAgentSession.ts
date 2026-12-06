@@ -1,7 +1,8 @@
 import { sessionModelForDisplay, sessionStatsForDisplay } from "@shared/session-model-display";
 import type { ThinkingLevelOption } from "@shared/thinking-levels";
-import { useState, useCallback, useRef, useEffect, useReducer } from "react";
-import type { AgentMessage, ExtensionUiRequest, SessionInfo, SessionTreeNode } from "@/lib/types";
+import { useState, useCallback, useRef, useEffect, useLayoutEffect, useReducer } from "react";
+import type { AgentMessage, ExtensionUiRequest, SessionInfo } from "@/lib/types";
+import type { SessionBranchNavigation } from "@/lib/branch-navigator-model";
 import type { AgentEvent, SessionDetail, SessionRuntimeState } from "@contract/types";
 import type { SlashCommandInfo } from "@contract/agent-commands";
 export type { SlashCommandInfo } from "@contract/agent-commands";
@@ -67,11 +68,7 @@ export interface UseAgentSessionOptions {
   onSessionForked?: (newSessionId: string) => void;
   modelsRefreshKey?: number;
   chatInputRef?: React.RefObject<ChatInputHandle | null>;
-  onBranchDataChange?: (
-    tree: SessionTreeNode[],
-    activeLeafId: string | null,
-    onLeafChange: (leafId: string | null) => void,
-  ) => void;
+  onBranchDataChange?: (navigation: SessionBranchNavigation | null) => void;
   onSystemPromptChange?: (prompt: string | null) => void;
   presentationStore?: SessionPresentationStore;
   onSessionStatsPanelOpen?: () => void;
@@ -899,53 +896,40 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   );
 
   const handleNavigate = useCallback(
-    async (entryId: string) => {
+    async (targetId: string | null, restoresText = true) => {
       const sid = sessionIdRef.current;
-      if (!sid) return;
-      // ISSUE-007: navigate first, then load context for that leaf
+      if (!sid || agentRunningRef.current) return;
+      const composer = opts.chatInputRef?.current;
+      const initialDraft = composer?.getEditorDraft?.().text ?? "";
+      const confirmReplace = () =>
+        window.confirm(t("replaceDraftFromTree", "Replace your unsent draft with this message?"));
+      if (targetId && restoresText && (composer?.hasUnsentDraft?.() || initialDraft) && !confirmReplace()) return;
       const navigation = beginNavigation();
       if (!navigation.isCurrent()) return;
       try {
-        await sendAgentCommand(sid, { type: "navigate_tree", targetId: entryId });
-      } catch (e) {
-        navigation.cancel();
-        if (navigation.isCurrent()) console.error("navigate_tree failed:", e);
-        return;
-      }
-      if (!navigation.isCurrent()) return;
-      setActiveLeafId(entryId);
-      await loadContext(sid, entryId);
-    },
-    [beginNavigation, loadContext, setActiveLeafId],
-  );
-
-  const handleLeafChange = useCallback(
-    async (leafId: string | null) => {
-      const sid = sessionIdRef.current;
-      if (!sid) return;
-      const navigation = beginNavigation();
-      if (!navigation.isCurrent()) return;
-      if (leafId) {
-        try {
-          await sendAgentCommand(sid, { type: "navigate_tree", targetId: leafId });
-        } catch (e) {
+        const result = targetId ? await sendAgentCommand(sid, { type: "navigate_tree", targetId }) : undefined;
+        if (!navigation.isCurrent()) return;
+        if (result?.cancelled) {
           navigation.cancel();
-          if (navigation.isCurrent()) console.error("navigate_tree failed:", e);
           return;
         }
+        const leaf = result?.leafId === undefined ? targetId : result.leafId;
+        setActiveLeafId(leaf);
+        if (result?.editorText !== undefined && composer) {
+          // A draft may have changed while the Host was navigating. The earlier confirmation only covers its original text.
+          const currentDraft = composer.getEditorDraft().text;
+          if (!currentDraft || (restoresText && currentDraft === initialDraft) || confirmReplace()) {
+            const text = skillInvocationCommandText(result.editorText);
+            composer.applyEditorDraft({ text, start: text.length, end: text.length });
+          }
+        }
+        await loadContext(sid, leaf);
+      } catch (cause) {
+        if (navigation.isCurrent()) console.error("navigate_tree failed:", cause);
+        navigation.cancel();
       }
-      if (!navigation.isCurrent()) return;
-      setActiveLeafId(leafId);
-      await loadContext(sid, leafId);
     },
-    [beginNavigation, loadContext, setActiveLeafId],
-  );
-
-  const handleLeafChangeFromUi = useCallback(
-    (leafId: string | null) => {
-      void handleLeafChange(leafId);
-    },
-    [handleLeafChange],
+    [beginNavigation, loadContext, opts.chatInputRef, setActiveLeafId, t],
   );
 
   const handleModelChange = useCallback(
@@ -1303,10 +1287,23 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     onSystemPromptChange?.(systemPrompt);
   }, [systemPrompt, onSystemPromptChange]);
 
-  useEffect(() => {
+  const branchSessionId = session?.id;
+  const branchTree =
+    !loading && !error && !agentRunning && data?.sessionId === branchSessionId ? data?.tree : undefined;
+  useLayoutEffect(() => {
     if (!onBranchDataChange) return;
-    onBranchDataChange(data?.tree ?? [], activeLeafId, handleLeafChangeFromUi);
-  }, [data?.tree, activeLeafId, handleLeafChangeFromUi, onBranchDataChange]);
+    onBranchDataChange(
+      branchSessionId && branchTree?.length
+        ? {
+            sessionId: branchSessionId,
+            tree: branchTree,
+            activeLeafId,
+            onLeafChange: (id, restoresText) => void handleNavigate(id, restoresText),
+          }
+        : null,
+    );
+    return () => onBranchDataChange(null);
+  }, [branchSessionId, branchTree, activeLeafId, handleNavigate, onBranchDataChange]);
 
   // Compact error auto-dismiss
   useEffect(() => {

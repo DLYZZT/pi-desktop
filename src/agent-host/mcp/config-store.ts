@@ -71,6 +71,8 @@ export function validateMcpConfig(
     fail("Invalid MCP server name");
   if (!object(value)) fail("MCP configuration must be an object");
   const config = value as JsonRecord;
+  if (config.protocol !== undefined && config.protocol !== "auto" && config.protocol !== "2026-07-28")
+    fail("Unsupported MCP protocol. Use auto or 2026-07-28.");
   if (config.type !== undefined && config.type !== "stdio" && config.type !== "http")
     fail("Only stdio and Streamable HTTP MCP transports are supported");
   const http = config.type === "http" || config.url !== undefined;

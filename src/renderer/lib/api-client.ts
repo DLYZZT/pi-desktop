@@ -177,7 +177,7 @@ export async function getSession(
 
 export async function getSessionContext(
   id: string,
-  leafId?: string,
+  leafId?: string | null,
   historyWindow?: ApiParams<"sessions.context">["historyWindow"],
 ) {
   return call("sessions.context", { id, leafId, historyWindow });

@@ -12,6 +12,7 @@ export function formatRelativeDateTime(
   value: string | number | Date,
   language: AppLanguage,
   now: number | Date = Date.now(),
+  style: Intl.RelativeTimeFormatStyle = "long",
 ): string {
   const date = value instanceof Date ? value : new Date(value);
   const nowMs = now instanceof Date ? now.getTime() : now;
@@ -19,11 +20,14 @@ export function formatRelativeDateTime(
 
   const diffSeconds = Math.round((date.getTime() - nowMs) / 1000);
   const absoluteSeconds = Math.abs(diffSeconds);
-  const formatter = new Intl.RelativeTimeFormat(language, { numeric: "auto" });
+  const formatter = new Intl.RelativeTimeFormat(language, { numeric: "auto", style });
   if (absoluteSeconds < 60) return formatter.format(0, "second");
   if (absoluteSeconds < 3600) return formatter.format(Math.round(diffSeconds / 60), "minute");
   if (absoluteSeconds < 86_400) return formatter.format(Math.round(diffSeconds / 3600), "hour");
   if (absoluteSeconds < 7 * 86_400) return formatter.format(Math.round(diffSeconds / 86_400), "day");
+  if (style !== "long" && date.getFullYear() === new Date(nowMs).getFullYear()) {
+    return new Intl.DateTimeFormat(language, { month: "short", day: "numeric" }).format(date);
+  }
   return new Intl.DateTimeFormat(language, { dateStyle: "medium" }).format(date);
 }
 

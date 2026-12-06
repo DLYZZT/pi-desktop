@@ -380,7 +380,13 @@ export function FileExplorer({ cwd, onOpenFile, refreshKey, onAtMention }: Props
             )}
           </>
         ) : (
-          <span>{watching ? t("live", "live") : t("static", "static")}</span>
+          <span>
+            {loaded && !error && !gitStatus
+              ? t("gitStatusUnavailable", "Git status unavailable")
+              : watching
+                ? t("live", "live")
+                : t("static", "static")}
+          </span>
         )}
       </div>
       {roots.map((node) => (
@@ -397,8 +403,59 @@ export function FileExplorer({ cwd, onOpenFile, refreshKey, onAtMention }: Props
         />
       ))}
       {roots.length === 0 && (
-        <div style={{ padding: "8px 12px", fontSize: 11, color: "var(--text-dim)" }}>
-          {t("noFilesFound", "No files found")}
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            gap: 6,
+            padding: "40px 16px",
+            textAlign: "center",
+            color: "var(--text-dim)",
+            fontSize: 12,
+          }}
+        >
+          <svg
+            width="22"
+            height="22"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M3 5a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+          </svg>
+          <div style={{ color: "var(--text-muted)", fontWeight: 600 }}>
+            {t("explorerEmptyTitle", "This folder is empty")}
+          </div>
+          <div style={{ lineHeight: 1.5 }}>
+            {t("explorerEmptyHint", "Files the agent creates here appear automatically.")}
+          </div>
+          {typeof window !== "undefined" && window.piBridge?.showItemInFolder && (
+            <button
+              type="button"
+              className="sidebar-icon-button"
+              onClick={() => void window.piBridge.showItemInFolder(cwd)}
+              style={{
+                marginTop: 6,
+                height: 28,
+                padding: "0 12px",
+                border: "1px solid var(--border)",
+                borderRadius: 7,
+                background: "var(--bg-panel)",
+                color: "var(--text-muted)",
+                cursor: "pointer",
+                fontSize: 12,
+              }}
+            >
+              {window.piBridge.platform === "darwin"
+                ? t("showInFinder", "Show in Finder")
+                : t("showInFileManager", "Show in file manager")}
+            </button>
+          )}
         </div>
       )}
     </div>

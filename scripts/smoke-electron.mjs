@@ -44,10 +44,16 @@ function removeSmokeUserData() {
   rmSync(smokeUserData, { recursive: true, force: true });
 }
 
+// Exercise Electron's environment transport even on runners without Git
+// overrides of their own. Losing the empty value makes git.status fail.
+const gitConfigIndex = Number(process.env.GIT_CONFIG_COUNT ?? 0);
 const child = spawn(electronBin, [main], {
   cwd: root,
   env: {
     ...process.env,
+    GIT_CONFIG_COUNT: String(gitConfigIndex + 1),
+    [`GIT_CONFIG_KEY_${gitConfigIndex}`]: "pi-desktop.smoke",
+    [`GIT_CONFIG_VALUE_${gitConfigIndex}`]: "",
     ELECTRON_DISABLE_SECURITY_WARNINGS: "1",
     PI_DESKTOP_SMOKE_USER_DATA: smokeUserData,
     PI_CODING_AGENT_DIR: smokeAgentDir,

@@ -1,3 +1,4 @@
+import { forkMessageSession } from "./session-fork-storage";
 import { ExtensionDialogs, type DialogBody } from "./extension-dialogs";
 import { needsTranscriptRefresh } from "./transcript-notices";
 import { applyLiveNoticeSettings } from "./transcript-settings";
@@ -387,10 +388,15 @@ export class AgentSessionWrapper {
   }
 
   /** The SDK restores the target branch's recorded loadout; a Desktop selection stays authoritative (see sync). */
-  private async navigateTreeKeepingTools(targetId: string, summarize?: boolean): Promise<{ cancelled: boolean }> {
-    const { cancelled } = await this.inner.navigateTree(targetId, { summarize });
-    if (!cancelled) this.reapplyToolSelection();
-    return { cancelled };
+  private async navigateTreeKeepingTools(targetId: string, summarize?: boolean) {
+    const { cancelled, aborted, editorText } = await this.inner.navigateTree(targetId, { summarize });
+    if (cancelled || aborted) return { cancelled: true };
+    this.reapplyToolSelection();
+    return {
+      cancelled: false,
+      leafId: this.inner.sessionManager.getLeafId(),
+      ...(editorText !== undefined && { editorText }),
+    };
   }
 
   /** After the SDK restored or re-pended tools (navigation, reload), reassert the Desktop selection if there is one. */
@@ -703,23 +709,12 @@ export class AgentSessionWrapper {
         const entry = sessionManager.getEntry(entryId);
         if (!entry) throw new Error("Invalid entry ID for forking");
 
-        const sessionDir = sessionManager.getSessionDir();
-        let newSessionFile: string;
-
-        if (!entry.parentId) {
-          // Fork before the first message: create an empty session linked to this one
-          const newManager = SessionManager.create(sessionManager.getCwd(), sessionDir);
-          newManager.newSession({ parentSession: currentSessionFile });
-          newSessionFile = newManager.getSessionFile() as string;
-        } else {
-          // Fork after some history: copy path up to (but not including) the fork point
-          const sourceManager = SessionManager.open(currentSessionFile, sessionDir);
-          const forkedPath = sourceManager.createBranchedSession(entry.parentId);
-          if (!forkedPath) throw new Error("Failed to create forked session");
-          newSessionFile = forkedPath;
-        }
-
-        const forkManager = SessionManager.open(newSessionFile, sessionDir);
+        const { file: newSessionFile, manager: forkManager } = forkMessageSession(
+          sessionManager.getCwd(),
+          sessionManager.getSessionDir(),
+          currentSessionFile,
+          entry.parentId,
+        );
         const newSessionId = forkManager.getSessionId();
         await this.executionHistory?.store.copyBranch(
           newSessionId,
@@ -1416,8 +1411,8 @@ export async function startRpcSession(
     if (sessionFile) assertSessionWritable(sessionFile);
 
     const sessionManager = sessionFile
-      ? SessionManager.open(sessionFile, undefined)
-      : SessionManager.create(cwd, undefined);
+      ? SessionManager.open(sessionFile, process.env.PI_CODING_AGENT_SESSION_DIR || undefined)
+      : SessionManager.create(cwd, process.env.PI_CODING_AGENT_SESSION_DIR || undefined);
     // Unknown provenance is fail-closed for desktop tools. A session becomes
     // local only at this explicit desktop-owned construction boundary.
     setBrowserSessionSource(sessionManager, "local");

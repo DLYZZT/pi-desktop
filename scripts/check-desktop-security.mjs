@@ -2,6 +2,8 @@
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
+import { parse } from "yaml";
+import { packagesTargetResources } from "./bundled-tools-targets.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
@@ -412,7 +414,7 @@ const checks = [
       herdrInstaller.includes("executableIntegrity") &&
       herdrInstaller.includes("async remove()") &&
       !herdrInstaller.includes("globalThis.fetch") &&
-      (electronBuilderConfig.match(/from: build\/herdr\/bin\/\$\{platform\}-\$\{arch\}/g) ?? []).length === 3,
+      packagesTargetResources(parse(electronBuilderConfig), "herdr/bin"),
     "Herdr must be build-time pinned, runtime-offline, integrity checked, removable, and bundled for macOS/Linux/Windows",
   ],
   [

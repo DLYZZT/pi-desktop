@@ -3,6 +3,7 @@ export type McpExposure = "direct" | "deferred" | "codemode" | "codemode-deferre
 export type McpConnectionState =
   "disabled" | "not-started" | "connecting" | "connected" | "needs-auth" | "disconnected" | "failed";
 export interface McpServerConfig {
+  protocol?: "auto" | "2026-07-28";
   type?: "stdio" | "http";
   command?: string;
   args?: string[];

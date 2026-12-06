@@ -31,7 +31,7 @@ test("legacy IM wrappers remain in raw history but are removed from the next pro
     },
   });
   await services.modelRuntime.setRuntimeApiKey("anthropic", "offline-fixture-key");
-  const model = services.modelRuntime.getModel("anthropic", "claude-sonnet-4-5");
+  const model = services.modelRuntime.getModel("anthropic", "claude-sonnet-5-5");
   assert.ok(model);
   const { session } = await createAgentSessionFromServices({ services, sessionManager: manager, model, tools: [] });
   t.after(() => session.dispose());

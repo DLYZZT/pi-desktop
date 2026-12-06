@@ -64,8 +64,11 @@ const { useAgentSession, testApi, SessionPresentationStore } = await importTestB
           export async function getSession() { historyReads++; if (!detail) throw new Error("unexpected detail read"); return detail; }
           export async function getSessionContextPage() { if (!page) throw new Error("unexpected page read"); return page; }
           const unexpected = async () => { throw new Error("unexpected session IO"); };
-          export { unexpected as getSessionContext,
-            unexpected as getSessionEntryContent, unexpected as getSessionEntryDetails, unexpected as refreshModels,
+          export const contextLeaves = [];
+          export async function getSessionContext(sid, leafId) {
+            contextLeaves.push(leafId); return {context: {...detail.context, messages: [], entryIds: []}};
+          }
+          export { unexpected as getSessionEntryContent, unexpected as getSessionEntryDetails, unexpected as refreshModels,
             unexpected as cancelModelsRefresh };
         `,
         }));
@@ -806,4 +809,44 @@ test("session presentation publishes the latest persisted title instead of the s
   assert.equal(presentationStore.getSnapshot().stats.tokens.input, 7);
   await fixture.unmount();
   assert.equal(presentationStore.getSnapshot(), null);
+});
+
+test("tree navigation protects drafts, distinguishes an empty root and accepts old Host responses", async (t) => {
+  let text = "unsent",
+    accept = false,
+    confirmations = 0;
+  const composer = {
+    getEditorDraft: () => ({ text, start: 0, end: 0 }),
+    applyEditorDraft: (s) => {
+      text = s.text;
+    },
+  };
+  const f = await mountRuntime(t, runtimeDetail({ running: false }), { chatInputRef: { current: composer } });
+  globalThis.window.confirm = () => {
+    confirmations++;
+    return accept;
+  };
+  const navigate = (result, id = "user") =>
+    act(async () => {
+      testApi.queueCommand("navigate_tree", result);
+      await f.current.handleNavigate(id, true);
+    });
+  const before = testApi.commands.length;
+  await navigate({ leafId: "parent", editorText: "original", cancelled: false });
+  assert.equal(testApi.commands.length, before);
+  assert.equal(text, "unsent");
+  accept = true;
+  await navigate({ cancelled: true });
+  assert.equal(text, "unsent");
+  await navigate({ cancelled: false, leafId: "parent", editorText: "first" });
+  assert.equal(f.current.activeLeafId, "parent");
+  assert.equal(text, "first");
+  await navigate({ cancelled: false, leafId: null, editorText: "opening" });
+  assert.equal(f.current.activeLeafId, null);
+  assert.equal(testApi.contextLeaves.at(-1), null);
+  assert.equal(text, "opening");
+  await navigate({ cancelled: false }, "old-host-id");
+  assert.equal(f.current.activeLeafId, "old-host-id");
+  assert.equal(text, "opening");
+  assert.equal(confirmations, 5);
 });

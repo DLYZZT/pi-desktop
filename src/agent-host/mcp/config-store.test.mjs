@@ -361,3 +361,12 @@ test("editing inherited policy detects global changes and invalid policies canno
   assert.equal((await store.effective(project, false)).servers[0].config.command, "two");
   assert.equal((await store.snapshot("project", project)).revision, "invalid");
 });
+
+test("full MCP server definitions accept only supported protocol modes", () => {
+  for (const protocol of [undefined, "auto", "2026-07-28"]) {
+    validateMcpConfig("fixture", { command: "some path/tool", args: ["one"], protocol });
+    validateMcpConfig("fixture", { url: "https://fixture.invalid", protocol });
+  }
+  for (const protocol of ["2025-11-25", "typo", null, 42])
+    assert.throws(() => validateMcpConfig("fixture", { command: "fixture", protocol }), /protocol/);
+});

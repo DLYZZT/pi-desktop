@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ModelCatalogStatus, ModelsListResult } from "@contract/types";
+import { RpcError, type ModelCatalogStatus, type ModelsListResult } from "@contract/types";
 import { listModels, cancelModelsRefresh, refreshModels as requestModelsRefresh } from "@/lib/api-client";
 import { LatestRequestGate } from "@/lib/latest-request-gate";
 import { useI18n } from "@/i18n";
@@ -110,15 +110,21 @@ export function useSessionModels({ isNew, cwd, refreshKey, addNotice }: SessionM
       if (modelRefreshRequestRef.current !== requestId || !modelListRequestGateRef.current.isCurrent(generation))
         return;
       applyModelsResult(result);
-    } catch {
+    } catch (e) {
       if (modelRefreshRequestRef.current !== requestId || !modelListRequestGateRef.current.isCurrent(generation))
         return;
       addNotice({
         type: "error",
-        message: t(
-          "modelDirectoryRefreshFailed",
-          "Unable to refresh the model directory. Cached models remain available.",
-        ),
+        message:
+          e instanceof RpcError && e.code === "SESSION_CWD_UNAVAILABLE"
+            ? t(
+                "modelProjectFolderUnavailable",
+                "The project folder is unavailable. Select an existing folder in the sidebar.",
+              )
+            : t(
+                "modelDirectoryRefreshFailed",
+                "Unable to refresh the model directory. Cached models remain available.",
+              ),
       });
     } finally {
       if (modelRefreshRequestRef.current === requestId) {
@@ -133,6 +139,18 @@ export function useSessionModels({ isNew, cwd, refreshKey, addNotice }: SessionM
     const controller = new AbortController();
     loadModels(controller.signal).catch((e) => {
       if (controller.signal.aborted || (e instanceof DOMException && e.name === "AbortError")) return;
+      if (e instanceof RpcError && e.code === "SESSION_CWD_UNAVAILABLE") {
+        // An existing session already displays the folder-recovery action.
+        if (isNew)
+          addNotice({
+            type: "warning",
+            message: t(
+              "modelProjectFolderUnavailable",
+              "The project folder is unavailable. Select an existing folder in the sidebar.",
+            ),
+          });
+        return;
+      }
       console.error("Failed to load model directory:", e);
       addNotice({
         type: "warning",
@@ -149,7 +167,7 @@ export function useSessionModels({ isNew, cwd, refreshKey, addNotice }: SessionM
       });
     });
     return () => controller.abort();
-  }, [addNotice, loadModels, refreshKey, t]);
+  }, [addNotice, loadModels, refreshKey, isNew, t]);
 
   useEffect(
     () => () => {

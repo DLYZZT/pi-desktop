@@ -14,7 +14,7 @@ export type ProjectTreeNode = {
  * SessionManager is expected to return a strict tree; cycles and shared node
  * objects are rejected to keep projection deterministic.
  */
-export function projectTreeForResponse<T extends ProjectTreeNode>(nodes: T[]): T[] {
+export function projectTreeForResponse<T extends ProjectTreeNode>(nodes: T[], onCompressed?: (node: T) => void): T[] {
   const keep = new Set<T>();
   const roots = new Set(nodes);
   const seen = new Set<T>();
@@ -55,6 +55,7 @@ export function projectTreeForResponse<T extends ProjectTreeNode>(nodes: T[]): T
 
       const compressedEntryIds: string[] = [];
       while (!keep.has(child) && child.children.length === 1) {
+        onCompressed?.(child);
         compressedEntryIds.push(child.entry.id);
         child = child.children[0] as T;
       }
@@ -79,7 +80,9 @@ function treeEntryPreview(entry: Record<string, unknown>): SessionTreeNode["entr
   const content =
     role === "bashExecution" && typeof message?.command === "string"
       ? (message.excludeFromContext ? "!!" : "!") + message.command
-      : message?.content;
+      : type === "custom_message"
+        ? entry.content
+        : message?.content;
   const text =
     typeof content === "string"
       ? content
@@ -103,11 +106,20 @@ function treeEntryPreview(entry: Record<string, unknown>): SessionTreeNode["entr
 
 /** Compress and strip message payloads; branch navigation only needs metadata previews. */
 export function projectSessionTreeForResponse<T extends ProjectTreeNode>(nodes: T[]): SessionTreeNode[] {
-  const projected = projectTreeForResponse(nodes);
-  const convert = (node: T): SessionTreeNode => ({
-    entry: treeEntryPreview(node.entry as Record<string, unknown>),
-    children: node.children.map((child) => convert(child as T)),
-    ...(node.compressedEntryIds?.length ? { compressedEntryIds: [...node.compressedEntryIds] } : {}),
+  const editable = new Map<string, SessionTreeNode["entry"]>();
+  const projected = projectTreeForResponse(nodes, ({ entry }) => {
+    const raw = entry as { id: string; type?: string; message?: { role?: string } };
+    if (raw.type === "custom_message" || (raw.type === "message" && raw.message?.role === "user"))
+      editable.set(raw.id, treeEntryPreview(raw));
   });
+  const convert = (node: T): SessionTreeNode => {
+    const previews = node.compressedEntryIds?.flatMap((id) => editable.get(id) ?? []);
+    return {
+      entry: treeEntryPreview(node.entry as Record<string, unknown>),
+      children: node.children.map((child) => convert(child as T)),
+      ...(node.compressedEntryIds?.length ? { compressedEntryIds: node.compressedEntryIds } : {}),
+      ...(previews?.length ? { compressedEditableEntries: previews } : {}),
+    };
+  };
   return projected.map(convert);
 }

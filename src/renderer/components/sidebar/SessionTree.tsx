@@ -4,6 +4,7 @@ import type { SessionInfo } from "@/lib/types";
 import { useI18n } from "@/i18n";
 import { getSessionDisplayTitle } from "@/lib/session-list";
 import { formatNumber, formatRelativeDateTime } from "@/lib/locale-format";
+import { useMinuteClock } from "@/hooks/useMinuteClock";
 
 export interface SessionTreeNode {
   session: SessionInfo;
@@ -54,6 +55,26 @@ export function buildSessionTree(sessions: SessionInfo[]): SessionTreeNode[] {
   return roots;
 }
 
+export function PinIcon({ size = 13, filled = false }: { size?: number; filled?: boolean }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill={filled ? "currentColor" : "none"}
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      style={{ flexShrink: 0 }}
+    >
+      <line x1="12" y1="17" x2="12" y2="22" />
+      <path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z" />
+    </svg>
+  );
+}
+
 export function SessionTreeItem({
   node,
   selectedSessionId,
@@ -64,6 +85,9 @@ export function SessionTreeItem({
   onSelectSession,
   onRenamed,
   onSessionDeleted,
+  pinnedSessionIds,
+  onTogglePinned,
+  contextLabelOf,
   depth,
 }: {
   node: SessionTreeNode;
@@ -75,6 +99,10 @@ export function SessionTreeItem({
   onSelectSession: (s: SessionInfo) => void;
   onRenamed?: () => void;
   onSessionDeleted?: (id: string) => void;
+  pinnedSessionIds?: ReadonlySet<string>;
+  onTogglePinned?: (id: string) => void;
+  /** Extra dim label on the row, e.g. the project name in the pinned section. */
+  contextLabelOf?: (session: SessionInfo) => string | undefined;
   depth: number;
 }) {
   const [collapsed, setCollapsed] = useState(false);
@@ -111,6 +139,9 @@ export function SessionTreeItem({
           onClick={selectSession}
           onRenamed={onRenamed}
           onDeleted={onSessionDeleted}
+          pinned={pinnedSessionIds?.has(node.session.id) ?? false}
+          onTogglePinned={onTogglePinned}
+          contextLabel={contextLabelOf?.(node.session)}
           depth={depth}
           hasChildren={hasChildren}
           collapsed={collapsed}
@@ -131,6 +162,9 @@ export function SessionTreeItem({
               onSelectSession={onSelectSession}
               onRenamed={onRenamed}
               onSessionDeleted={onSessionDeleted}
+              pinnedSessionIds={pinnedSessionIds}
+              onTogglePinned={onTogglePinned}
+              contextLabelOf={contextLabelOf}
               depth={depth + 1}
             />
           ))}
@@ -226,6 +260,9 @@ const SessionItem = memo(function SessionItem({
   onClick,
   onRenamed,
   onDeleted,
+  pinned = false,
+  onTogglePinned,
+  contextLabel,
   depth = 0,
   hasChildren = false,
   collapsed = false,
@@ -240,13 +277,18 @@ const SessionItem = memo(function SessionItem({
   onClick: () => void;
   onRenamed?: () => void;
   onDeleted?: (id: string) => void;
+  pinned?: boolean;
+  onTogglePinned?: (id: string) => void;
+  contextLabel?: string;
   depth?: number;
   hasChildren?: boolean;
   collapsed?: boolean;
   onToggleCollapse?: () => void;
 }) {
   const { language, t } = useI18n();
+  const clockNow = useMinuteClock();
   const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -348,8 +390,24 @@ const SessionItem = memo(function SessionItem({
     setConfirmDelete(false);
   }, []);
 
-  // Fixed-height outer wrapper — content swaps in place so the list never reflows
-  const ITEM_HEIGHT = 54;
+  // Fixed-height row — content swaps in place so the list never reflows
+  const ITEM_HEIGHT = 34;
+  const showActions = hovered || focused || isSelected || actionsOpen;
+  const statusLabel = isWaiting
+    ? t("sessionWaitingForInput", "Waiting for input")
+    : isRunning
+      ? t("agentRunningStatus", "Agent running")
+      : isUnread
+        ? t("newSessionActivity", "New activity")
+        : null;
+  const rowTitle = [
+    title,
+    statusLabel,
+    t("messageCount", "{count} msgs").replace("{count}", formatNumber(session.messageCount, language)),
+    session.worktreeBranch ? t("worktreePath", "Worktree: {path}").replace("{path}", session.cwd) : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <div
@@ -358,15 +416,19 @@ const SessionItem = memo(function SessionItem({
       onMouseLeave={() => {
         setHovered(false);
       }}
+      onFocus={() => setFocused(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false);
+      }}
       style={{
-        height: ITEM_HEIGHT,
+        minHeight: ITEM_HEIGHT,
         position: "relative",
         zIndex: actionsOpen ? 20 : undefined,
         display: "flex",
         alignItems: "center",
-        margin: "0 4px 3px",
-        paddingLeft: depth > 0 ? depth * 12 + 10 : 10,
-        paddingRight: 8,
+        margin: "0 4px 1px",
+        paddingLeft: depth > 0 ? depth * 12 + 22 : 22,
+        paddingRight: 4,
         cursor: "default",
         background: confirmDelete
           ? "color-mix(in srgb, var(--danger) 8%, transparent)"
@@ -377,13 +439,11 @@ const SessionItem = memo(function SessionItem({
               : "transparent",
         border: confirmDelete
           ? "1px solid color-mix(in srgb, var(--danger) 40%, transparent)"
-          : isSelected
-            ? "1px solid var(--accent-soft-border)"
-            : "1px solid transparent",
-        borderRadius: 8,
+          : "1px solid transparent",
+        borderRadius: 7,
         transition: "background 0.1s, border-color 0.1s",
         opacity: deleting ? 0.5 : 1,
-        gap: 6,
+        gap: 4,
         overflow: "visible",
       }}
     >
@@ -414,8 +474,8 @@ const SessionItem = memo(function SessionItem({
                 alignItems: "center",
                 justifyContent: "center",
                 gap: 4,
-                height: 32,
-                padding: "0 11px",
+                height: 26,
+                padding: "0 9px",
                 background: "#ef4444",
                 border: "none",
                 borderRadius: 6,
@@ -426,21 +486,6 @@ const SessionItem = memo(function SessionItem({
                 whiteSpace: "nowrap",
               }}
             >
-              <svg
-                width="12"
-                height="12"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <polyline points="3 6 5 6 21 6" />
-                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
-                <path d="M10 11v6M14 11v6" />
-                <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
-              </svg>
               {t("delete", "Delete")}
             </button>
             <button
@@ -449,8 +494,8 @@ const SessionItem = memo(function SessionItem({
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
-                height: 32,
-                padding: "0 11px",
+                height: 26,
+                padding: "0 9px",
                 background: "var(--bg)",
                 border: "1px solid var(--border)",
                 borderRadius: 6,
@@ -480,13 +525,13 @@ const SessionItem = memo(function SessionItem({
           style={{
             flex: 1,
             fontSize: 13,
-            padding: "5px 8px",
+            padding: "3px 8px",
             border: "1px solid var(--accent)",
             borderRadius: 5,
             outline: "none",
             background: "var(--bg)",
             color: "var(--text)",
-            height: 34,
+            height: 28,
           }}
         />
       ) : (
@@ -499,15 +544,8 @@ const SessionItem = memo(function SessionItem({
               onClick();
             }}
             aria-current={isSelected ? "page" : undefined}
-            aria-label={
-              isWaiting
-                ? `${title} · ${t("sessionWaitingForInput", "Waiting for input")}`
-                : isRunning
-                  ? `${title} · ${t("agentRunningStatus", "Agent running")}`
-                  : isUnread
-                    ? `${title} · ${t("newSessionActivity", "New activity")}`
-                    : title
-            }
+            aria-label={statusLabel ? `${title} · ${statusLabel}` : title}
+            title={rowTitle}
             style={{
               alignSelf: "stretch",
               flex: 1,
@@ -515,7 +553,7 @@ const SessionItem = memo(function SessionItem({
               display: "flex",
               alignItems: "center",
               gap: 6,
-              padding: 0,
+              padding: "6px 0",
               border: 0,
               background: "transparent",
               color: "inherit",
@@ -549,22 +587,13 @@ const SessionItem = memo(function SessionItem({
                 style={{
                   display: "flex",
                   alignItems: "center",
-                  gap: 7,
+                  gap: 6,
                   minWidth: 0,
                   fontSize: 13,
-                  fontWeight: isSelected ? 600 : 500,
+                  fontWeight: isSelected ? 600 : 400,
                   lineHeight: 1.4,
-                  color: "var(--text)",
+                  color: isSelected ? "var(--text)" : "var(--text-muted)",
                 }}
-                title={
-                  isWaiting
-                    ? `${title} · ${t("sessionWaitingForInput", "Waiting for input")}`
-                    : isRunning
-                      ? `${title} · ${t("agentRunning", "Agent is running…")}`
-                      : isUnread
-                        ? `${title} · ${t("newSessionActivity", "New activity")}`
-                        : title
-                }
               >
                 {isWaiting ? (
                   <small style={{ color: "var(--accent)", flexShrink: 0 }}>
@@ -574,60 +603,29 @@ const SessionItem = memo(function SessionItem({
                   <RunningSessionIndicator />
                 ) : isUnread ? (
                   <UnreadSessionIndicator />
-                ) : (
-                  <span
-                    style={{
-                      width: 6,
-                      height: 6,
-                      borderRadius: "50%",
-                      flexShrink: 0,
-                      background: isSelected ? "var(--success)" : "var(--text-dim)",
-                      opacity: isSelected ? 1 : 0.55,
-                    }}
-                  />
-                )}
-                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>
-                  {title}
-                </span>
-              </div>
-              {snippet && (
-                <div title={snippet} className="truncate text-xs text-text-muted">
-                  {snippet}
-                </div>
-              )}
-              <div
-                style={{
-                  marginTop: 2,
-                  display: "flex",
-                  gap: 8,
-                  alignItems: "center",
-                  color: "var(--text-dim)",
-                  fontSize: 12,
-                  minWidth: 0,
-                  paddingLeft: 13,
-                }}
-              >
-                <span title={session.modified}>{formatRelativeDateTime(session.modified, language)}</span>
+                ) : null}
                 <span
                   style={{
-                    fontFamily: "var(--font-mono)",
-                    fontSize: 11,
-                    color: "var(--accent-chip-fg)",
-                    background: "var(--accent-chip-bg)",
-                    padding: "1px 6px",
-                    borderRadius: 4,
+                    flex: 1,
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                    minWidth: 0,
                   }}
                 >
-                  {t("messageCount", "{count} msgs").replace("{count}", formatNumber(session.messageCount, language))}
+                  {title}
                 </span>
                 {session.worktreeBranch && (
                   <span
-                    title={t("worktreePath", "Worktree: {path}").replace("{path}", session.cwd)}
                     style={{
                       display: "flex",
                       alignItems: "center",
                       gap: 3,
+                      maxWidth: "40%",
+                      flexShrink: 1,
                       color: "var(--accent)",
+                      fontSize: 11,
+                      fontWeight: 400,
                       minWidth: 0,
                       overflow: "hidden",
                     }}
@@ -642,6 +640,7 @@ const SessionItem = memo(function SessionItem({
                       strokeLinecap="round"
                       strokeLinejoin="round"
                       style={{ flexShrink: 0 }}
+                      aria-hidden="true"
                     >
                       <line x1="6" y1="3" x2="6" y2="15" />
                       <circle cx="18" cy="6" r="3" />
@@ -653,7 +652,37 @@ const SessionItem = memo(function SessionItem({
                     </span>
                   </span>
                 )}
+                {contextLabel && (
+                  <span
+                    style={{
+                      flexShrink: 1,
+                      minWidth: 0,
+                      maxWidth: "35%",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                      color: "var(--text-dim)",
+                      fontSize: 11,
+                      fontWeight: 400,
+                    }}
+                  >
+                    {contextLabel}
+                  </span>
+                )}
+                {!showActions && (
+                  <span
+                    style={{ flexShrink: 0, color: "var(--text-dim)", fontSize: 11, fontWeight: 400 }}
+                    title={session.modified}
+                  >
+                    {formatRelativeDateTime(session.modified, language, clockNow, "narrow")}
+                  </span>
+                )}
               </div>
+              {snippet && (
+                <div title={snippet} className="truncate text-xs text-text-muted">
+                  {snippet}
+                </div>
+              )}
             </div>
           </button>
 
@@ -672,11 +701,11 @@ const SessionItem = memo(function SessionItem({
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
-                width: 32,
-                height: 32,
+                width: 26,
+                height: 26,
                 padding: 0,
                 flexShrink: 0,
-                background: hovered ? "var(--bg-hover)" : "none",
+                background: "none",
                 border: "none",
                 borderRadius: 7,
                 color: "var(--text-dim)",
@@ -730,13 +759,13 @@ const SessionItem = memo(function SessionItem({
                 setActionsOpen((open) => !open);
               }}
               style={{
-                display: "flex",
+                display: showActions ? "flex" : "none",
                 alignItems: "center",
                 justifyContent: "center",
-                width: 32,
-                height: 32,
+                width: 26,
+                height: 26,
                 padding: 0,
-                background: actionsOpen || hovered ? "var(--bg-hover)" : "transparent",
+                background: actionsOpen ? "var(--bg-hover)" : "transparent",
                 border: actionsOpen ? "1px solid var(--border)" : "1px solid transparent",
                 borderRadius: 7,
                 color: actionsOpen ? "var(--text)" : "var(--text-dim)",
@@ -755,7 +784,7 @@ const SessionItem = memo(function SessionItem({
                 aria-label={t("sessionActions", "Session actions")}
                 style={{
                   position: "absolute",
-                  top: 36,
+                  top: 30,
                   right: 0,
                   zIndex: 50,
                   minWidth: 132,
@@ -766,6 +795,22 @@ const SessionItem = memo(function SessionItem({
                   boxShadow: "0 8px 24px rgba(0,0,0,0.14)",
                 }}
               >
+                {onTogglePinned && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="session-menu-item"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      closeActionsMenu();
+                      onTogglePinned(session.id);
+                    }}
+                    style={sessionMenuItemStyle}
+                  >
+                    <PinIcon size={14} />
+                    {pinned ? t("unpinSession", "Unpin") : t("pinSession", "Pin")}
+                  </button>
+                )}
                 <button
                   type="button"
                   role="menuitem"

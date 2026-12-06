@@ -208,7 +208,7 @@ test("a real SDK session restores Auto after physical replies, retains branch se
   });
   await runtime.setRuntimeApiKey("anthropic", "offline-fixture");
   const fast = { provider: "anthropic", modelId: "claude-haiku-4-5" },
-    strong = { provider: "anthropic", modelId: "claude-sonnet-4-5" };
+    strong = { provider: "anthropic", modelId: "claude-sonnet-5-5" };
   await saveRoutingSettings({ ...config, fast, strong }, "missing", root);
   const manager = SessionManager.create(root, path.join(root, "sessions"));
   manager.appendModelChange("pi-desktop-router", "auto");

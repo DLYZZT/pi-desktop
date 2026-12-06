@@ -480,20 +480,16 @@ function runPackagedStartup(executable, toolTarget, environmentPatch = {}, extra
         windowsHide: true,
       },
     );
-    if (result.error) {
-      throw new Error(
-        `Packaged startup failed: ${result.error.message}\n${[result.stdout, result.stderr].filter(Boolean).join("\n").slice(-4000)}`,
-      );
-    }
-    if (result.status !== 0) {
-      throw new Error(
-        `Packaged startup exited ${result.status}: ${[result.stdout, result.stderr].filter(Boolean).join("\n").slice(-4_000)}`,
-      );
-    }
     const reports = [];
     walkFiles(isolated, (file) => {
       if (path.basename(file) === "packaged-startup-check.json") reports.push(file);
     });
+    if (result.error || result.status !== 0) {
+      const outcome = result.error?.message ?? `exited ${result.signal ?? result.status}`;
+      const output = [result.stdout, result.stderr].filter(Boolean).join("\n").slice(-4_000);
+      const report = reports.length === 1 ? fs.readFileSync(reports[0], "utf8") : "";
+      throw new Error([`Packaged startup ${outcome}`, report, output].filter(Boolean).join("\n"));
+    }
     if (reports.length !== 1) throw new Error(`Expected one packaged startup report, found ${reports.length}`);
     const report = JSON.parse(fs.readFileSync(reports[0], "utf8"));
     if (

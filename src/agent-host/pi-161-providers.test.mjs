@@ -228,3 +228,18 @@ test("Auto uses the other configured model only after provider retries reach the
     }
   }
 });
+
+test("Desktop registers the per-session llama.cpp router provider for its model picker", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-180-llama-provider-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const { createDesktopAgentSessionServices } = await importTestBundle("pi-180-router-provider", {
+    packages: "external",
+    entryPoints: [path.join(import.meta.dirname, "desktop-session-services.ts")],
+  });
+  const { modelRuntime } = await createDesktopAgentSessionServices({
+    cwd: dir,
+    agentDir: dir,
+    resourceLoaderOptions: { noSkills: true, noThemes: true, noContextFiles: true, noPromptTemplates: true },
+  });
+  assert.ok(modelRuntime.getProvider("llama.cpp"));
+});

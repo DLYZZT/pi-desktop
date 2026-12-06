@@ -1,9 +1,10 @@
+import type { SessionBranchNavigation } from "@/lib/branch-navigator-model";
 import { lastRoutedModel, ModelRoutingStatus } from "./models/ModelRoutingStatus";
 import { isVirtualSelection } from "@shared/session-model-display";
 import { ExtensionStatusBar } from "./ExtensionStatusBar";
 import { phaseLabel } from "@/lib/agent-phase-label";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import type { AgentMessage, ExtensionUiRequest, SessionInfo, SessionTreeNode } from "@/lib/types";
+import type { AgentMessage, ExtensionUiRequest, SessionInfo } from "@/lib/types";
 import { normalizeCustomPanelLines, parseAnsiLine } from "@/lib/ansi";
 import { scaledChatFont } from "@/lib/chat-appearance";
 import { MessageView } from "./MessageView";
@@ -34,11 +35,7 @@ interface Props {
   onSessionForked?: (session: string | SessionInfo) => void;
   modelsRefreshKey?: number;
   chatInputRef?: React.RefObject<ChatInputHandle | null>;
-  onBranchDataChange?: (
-    tree: SessionTreeNode[],
-    activeLeafId: string | null,
-    onLeafChange: (leafId: string | null) => void,
-  ) => void;
+  onBranchDataChange?: (navigation: SessionBranchNavigation | null) => void;
   onSystemPromptChange?: (prompt: string | null) => void;
   presentationStore: SessionPresentationStore;
   onSessionStatsPanelOpen?: () => void;
@@ -219,10 +216,6 @@ export function ChatWindow({
   );
   const [toolIndex] = useState(() => new ToolMessageIndex());
   const toolMessageIndex = useMemo(() => toolIndex.build(messages), [messages, toolIndex]);
-  const insertEditedContent = useCallback(
-    (content: string) => chatInputRef?.current?.insertIfEmpty(content),
-    [chatInputRef],
-  );
   const olderHistorySentinelRef = useRef<HTMLDivElement | null>(null);
   const automaticHistoryPagesRef = useRef(0);
 
@@ -563,7 +556,6 @@ export function ChatWindow({
                     onOpenFile={onOpenFile}
                     onFork={handleFork}
                     onNavigate={handleNavigate}
-                    onEditContent={insertEditedContent}
                     onLoadDeferredContent={loadDeferredContent}
                     thinkingExpansionStore={thinkingExpansionStore}
                     processDetailsExpansionStore={processDetailsExpansionStore}

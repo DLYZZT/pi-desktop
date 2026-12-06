@@ -19,7 +19,7 @@ export function createDesktopCodemodeExtension(access: CodemodeModelAccess): Ext
           ...definition,
           promptGuidelines: [
             ...(definition.promptGuidelines ?? []),
-            'In Pi Desktop, discover authenticated image models with models.getAvailableOfType("image") and decision models with models.getAvailableOfType("classifier"). Generate images with models.generateImages(model, {input}) and show them with image(block). Use models.classify(model, {state, questions, images?}) for choice, bool or score questions; check stopReason and return the answers needed by the task. Images require a classifier whose input includes "image". Model calls use the session\'s Codemode permission and their usage counts toward the session cost. Probabilities are model estimates; they do not grant permission to execute tools.',
+            'In Pi Desktop, discover authenticated image models with models.getAvailableOfType("image") and decision models with models.getAvailableOfType("classifier"). Generate images with models.generateImages(model, {input}, {aspectRatio, size}) (both options are optional) and show them with image(block). Use models.classify(model, {state, questions, images?}) for choice, bool or score questions; check stopReason and return the answers needed by the task. Images require a classifier whose input includes "image". Model calls use the session\'s Codemode permission and their usage counts toward the session cost. Probabilities are model estimates; they do not grant permission to execute tools.',
           ],
           execute: async (toolCallId, args, signal, onUpdate, ctx) => {
             let sequence = 0;

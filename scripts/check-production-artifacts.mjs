@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { existsSync } from "node:fs";
 import { PI_RUNTIME_ROOTS, validatePiPackageGraph, validatePiRuntimeAssets } from "./pi-runtime-contract.mjs";
 import { parse } from "yaml";
+import { packagesTargetResources } from "./bundled-tools-targets.mjs";
 import { assertFileSetSources, installedPiPackaging } from "./pi-packaging.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -81,15 +82,13 @@ const toolchainCatalogPackagingIsValid =
   builderConfig.includes("to: toolchains/runtime-catalog.json") &&
   builderConfig.includes("from: build/toolchains/core-catalog.json") &&
   builderConfig.includes("to: toolchains/core-catalog.json") &&
-  builderConfig.includes("from: build/toolchains/core/${platform}-${arch}") &&
-  builderConfig.includes("to: toolchains/core/${platform}-${arch}") &&
+  packagesTargetResources(parsedBuilderConfig, "toolchains/core") &&
   builderConfig.includes("executableName: pi-agent-desktop") &&
   !/from:\s*build\/toolchains\/(?:archives|downloads|runtimes)/i.test(builderConfig);
 const herdrPackagingIsValid =
   builderConfig.includes("from: build/herdr/runtime-catalog.json") &&
   builderConfig.includes("to: herdr/runtime-catalog.json") &&
-  (builderConfig.match(/from: build\/herdr\/bin\/\$\{platform\}-\$\{arch\}/g) ?? []).length === 3 &&
-  (builderConfig.match(/to: herdr\/bin\/\$\{platform\}-\$\{arch\}/g) ?? []).length === 3;
+  packagesTargetResources(parsedBuilderConfig, "herdr/bin");
 const windowsHelperPackagingIsValid =
   builderConfig.includes("from: out/native/windows-managed-process-helper") &&
   builderConfig.includes("to: managed-process/win32-x64") &&

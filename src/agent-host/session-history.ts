@@ -417,7 +417,11 @@ export function buildSessionHistoryPage(options: {
   const enabled = noticeSettings && noticeKeys.filter((key) => noticeSettings[key]);
   // A changed projection invalidates pages already loaded with other settings.
   const historyRevision = enabled?.length ? options.historyRevision + "/" + enabled.join(",") : options.historyRevision;
-  const anchorLeafId = cursor?.anchorLeafId ?? options.leafId ?? entries.at(-1)?.id ?? null;
+  const anchorLeafId = cursor
+    ? cursor.anchorLeafId
+    : options.leafId === undefined
+      ? (entries.at(-1)?.id ?? null)
+      : options.leafId;
   const path = buildEntryPath(entries, anchorLeafId);
   const selection = path.findLast((entry) => entry.type === "model_change");
   const selectedModel =

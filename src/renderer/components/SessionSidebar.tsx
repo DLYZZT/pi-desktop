@@ -7,15 +7,12 @@ import {
   loadUnreadSessionIds as loadStoredUnreadSessionIds,
   saveUnreadSessionIds as saveStoredUnreadSessionIds,
 } from "@/lib/unread-session-storage";
-import {
-  filterSessionsForQuery,
-  resolveInitialSessionRestore,
-  sessionDateGroup,
-  type SessionDateGroup,
-} from "@/lib/session-list";
+import { filterSessionsForQuery, resolveInitialSessionRestore } from "@/lib/session-list";
 import type { SessionListStore } from "@/lib/session-list-store";
-import { worktreePathsEqual } from "@shared/worktree-path";
-import { buildSessionTree, SessionTreeItem, type SessionTreeNode } from "./sidebar/SessionTree";
+import { groupSessionsByProject, projectDisplayName, projectDisplayNames } from "@/lib/project-session-groups";
+import { normalizeWorktreePathForComparison, worktreePathsEqual } from "@shared/worktree-path";
+import { ProjectSessionGroup } from "./sidebar/ProjectSessionGroup";
+import { buildSessionTree, PinIcon, SessionTreeItem } from "./sidebar/SessionTree";
 import { PiAgentTitle } from "./sidebar/PiAgentTitle";
 import { ProjectPicker } from "./sidebar/ProjectPicker";
 import { WorktreePicker } from "./sidebar/WorktreePicker";
@@ -50,6 +47,37 @@ function saveUnreadSessionIds(ids: Set<string>): void {
   } catch {
     // ignore storage quota / privacy-mode errors
   }
+}
+
+const COLLAPSED_PROJECTS_KEY = "pi-desktop:collapsedProjects";
+const PINNED_PROJECTS_KEY = "pi-desktop:pinnedProjects";
+const PINNED_SESSIONS_KEY = "pi-desktop:pinnedSessions";
+
+function loadStoredStrings(key: string): string[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const parsed: unknown = JSON.parse(window.localStorage.getItem(key) ?? "[]");
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveStoredStrings(key: string, values: Iterable<string>): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(key, JSON.stringify([...values]));
+  } catch {
+    // ignore storage quota / privacy-mode errors
+  }
+}
+
+function createTemporarySessionId(): string {
+  // Generated client-side — no backend call needed. Pi is spawned lazily
+  // when the user sends the first message.
+  return typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
 }
 
 export function SessionSidebar({
@@ -100,6 +128,15 @@ export function SessionSidebar({
   const [waitingSessionIds, setWaitingSessionIds] = useState<Set<string>>(() => new Set());
   const [runningSessionIds, setRunningSessionIds] = useState<Set<string>>(() => new Set());
   const [unreadSessionIds, setUnreadSessionIds] = useState<Set<string>>(() => loadUnreadSessionIds());
+  const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(
+    () => new Set(loadStoredStrings(COLLAPSED_PROJECTS_KEY)),
+  );
+  // Pinned projects are stored by root path (so an empty pinned project can still be
+  // shown); pinned sessions by id.
+  const [pinnedProjectRoots, setPinnedProjectRoots] = useState<string[]>(() => loadStoredStrings(PINNED_PROJECTS_KEY));
+  const [pinnedSessionIds, setPinnedSessionIds] = useState<Set<string>>(
+    () => new Set(loadStoredStrings(PINNED_SESSIONS_KEY)),
+  );
   const previousRunningSessionIdsRef = useRef<Set<string>>(new Set());
   // Once the live stream has delivered a frame it is the source of truth for
   // running state; late session responses must not overwrite it.
@@ -139,10 +176,12 @@ export function SessionSidebar({
   useEffect(() => {
     if (loading || listError !== null) return;
     const existingIds = new Set(allSessions.map((session) => session.id));
-    setUnreadSessionIds((previous) => {
+    const prune = (previous: Set<string>) => {
       const next = new Set([...previous].filter((id) => existingIds.has(id)));
       return next.size === previous.size ? previous : next;
-    });
+    };
+    setUnreadSessionIds(prune);
+    setPinnedSessionIds(prune);
   }, [allSessions, listError, loading]);
 
   // Persist unread markers so they survive a browser refresh before the user
@@ -174,6 +213,12 @@ export function SessionSidebar({
   useEffect(() => {
     return sessionList.subscribeDeleted((id) => {
       setUnreadSessionIds((previous) => {
+        if (!previous.has(id)) return previous;
+        const next = new Set(previous);
+        next.delete(id);
+        return next;
+      });
+      setPinnedSessionIds((previous) => {
         if (!previous.has(id)) return previous;
         const next = new Set(previous);
         next.delete(id);
@@ -265,39 +310,112 @@ export function SessionSidebar({
     [onSelectSession, setSelectedCwd],
   );
 
+  const expandProject = useCallback((root: string | null | undefined) => {
+    if (!root) return;
+    const key = normalizeWorktreePathForComparison(root);
+    setCollapsedProjects((previous) => {
+      if (!previous.has(key)) return previous;
+      const next = new Set(previous);
+      next.delete(key);
+      return next;
+    });
+  }, []);
+
+  const toggleProjectCollapsed = useCallback((key: string) => {
+    setCollapsedProjects((previous) => {
+      const next = new Set(previous);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    saveStoredStrings(COLLAPSED_PROJECTS_KEY, collapsedProjects);
+  }, [collapsedProjects]);
+  useEffect(() => {
+    saveStoredStrings(PINNED_PROJECTS_KEY, pinnedProjectRoots);
+  }, [pinnedProjectRoots]);
+  useEffect(() => {
+    saveStoredStrings(PINNED_SESSIONS_KEY, pinnedSessionIds);
+  }, [pinnedSessionIds]);
+
+  const toggleProjectPinned = useCallback((root: string) => {
+    setPinnedProjectRoots((previous) =>
+      previous.some((item) => worktreePathsEqual(item, root))
+        ? previous.filter((item) => !worktreePathsEqual(item, root))
+        : [...previous, root],
+    );
+  }, []);
+  const toggleSessionPinned = useCallback((id: string) => {
+    setPinnedSessionIds((previous) => {
+      const next = new Set(previous);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  // The project of the open session is always expanded, including deep links.
+  const selectedSessionRoot = useMemo(() => {
+    const session = selectedSessionId ? allSessions.find((s) => s.id === selectedSessionId) : undefined;
+    return session ? (session.projectRoot ?? session.cwd) : null;
+  }, [allSessions, selectedSessionId]);
+  useEffect(() => {
+    expandProject(selectedSessionRoot);
+  }, [expandProject, selectedSessionRoot]);
+
   const handleNewSession = useCallback(() => {
     if (!selectedCwd) return;
-    // Generate a temporary UUID client-side — no backend call needed.
-    // Pi will be spawned lazily when the user sends the first message.
-    const tempId =
-      typeof crypto.randomUUID === "function"
-        ? crypto.randomUUID()
-        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
-    onNewSession?.(tempId, selectedCwd);
-  }, [selectedCwd, onNewSession]);
+    expandProject(selectedProject ?? selectedCwd);
+    onNewSession?.(createTemporarySessionId(), selectedCwd);
+  }, [selectedCwd, selectedProject, expandProject, onNewSession]);
 
-  // Sessions of every worktree in the selected project are shown together.
-  // Paths come from mixed sources (session files, git output) and may differ
-  // in separators/casing on Windows, so compare with worktreePathsEqual.
-  const projectSessions = useMemo(
-    () =>
-      selectedProject
-        ? allSessions.filter((s) => worktreePathsEqual(s.projectRoot ?? s.cwd, selectedProject))
-        : allSessions,
-    [allSessions, selectedProject],
+  // A project's "+" keeps the current worktree when it is the active project,
+  // otherwise starts in the project root.
+  const handleNewSessionInProject = useCallback(
+    (root: string) => {
+      const cwd = selectedCwd && worktreePathsEqual(selectedProject, root) ? selectedCwd : root;
+      setSelectedCwd(cwd);
+      expandProject(root);
+      onNewSession?.(createTemporarySessionId(), cwd);
+    },
+    [selectedCwd, selectedProject, setSelectedCwd, expandProject, onNewSession],
   );
-  const bodySearch = useSessionBodySearch(projectSessions, sessionFilter, searchBody);
-  const filteredSessions = filterSessionsForQuery(projectSessions, sessionFilter, bodySearch.matches);
-  // Build parent-child tree within the filtered set
-  const sessionTree = buildSessionTree(filteredSessions);
-  const sessionGroups: { id: SessionDateGroup; label: string; nodes: SessionTreeNode[] }[] = [
-    { id: "today", label: t("sessionsToday", "Today"), nodes: [] },
-    { id: "recent", label: t("sessionsRecent", "Last 7 days"), nodes: [] },
-    { id: "older", label: t("sessionsOlder", "Older"), nodes: [] },
-  ];
-  for (const node of sessionTree) {
-    sessionGroups.find((group) => group.id === sessionDateGroup(node.session.modified))?.nodes.push(node);
-  }
+
+  const filterActive = sessionFilter.trim().length > 0;
+  const bodySearch = useSessionBodySearch(allSessions, sessionFilter, searchBody);
+  const filteredSessions = useMemo(
+    () => filterSessionsForQuery(allSessions, sessionFilter, bodySearch.matches),
+    [allSessions, sessionFilter, bodySearch.matches],
+  );
+  // Sessions of every worktree in a project share one group. Paths come from
+  // mixed sources (session files, git output) and may differ in separators or
+  // casing on Windows, so grouping uses the normalized comparison key.
+  // Pinned sessions move to their own section above the projects.
+  const pinnedSessions = useMemo(
+    () => filteredSessions.filter((session) => pinnedSessionIds.has(session.id)),
+    [filteredSessions, pinnedSessionIds],
+  );
+  const pinnedTree = useMemo(() => buildSessionTree(pinnedSessions), [pinnedSessions]);
+  const pinnedProjectKeys = useMemo(
+    () => new Set(pinnedProjectRoots.map((root) => normalizeWorktreePathForComparison(root))),
+    [pinnedProjectRoots],
+  );
+  const projectGroups = useMemo(
+    () =>
+      groupSessionsByProject(
+        filteredSessions,
+        filterActive ? [] : [selectedProject, ...pinnedProjectRoots],
+        pinnedProjectKeys,
+      ),
+    [filteredSessions, filterActive, selectedProject, pinnedProjectRoots, pinnedProjectKeys],
+  );
+  const projectNames = useMemo(() => projectDisplayNames(projectGroups.map((group) => group.root)), [projectGroups]);
+  const projectNameOf = useCallback(
+    (session: SessionInfo) => projectDisplayName(session.projectRoot ?? session.cwd),
+    [],
+  );
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", overflow: "hidden" }}>
@@ -416,14 +534,6 @@ export function SessionSidebar({
           <span style={{ fontSize: 14, lineHeight: 1 }}>+</span>
           {t("newSession", "new session")}
         </button>
-        <ProjectPicker
-          selectedCwd={selectedCwd}
-          selectedProject={selectedProject}
-          homeDir={homeDir}
-          allSessions={allSessions}
-          restoringInitialSession={Boolean(initialSessionId && !restoredRef.current)}
-          setSelectedCwd={setSelectedCwd}
-        />
         <WorktreePicker
           selectedCwd={selectedCwd}
           selectedProject={selectedProject}
@@ -436,159 +546,251 @@ export function SessionSidebar({
         />
       </div>
 
-      {/* Session list */}
-      <nav
-        aria-label={t("sessions", "Sessions")}
-        style={{ flex: "1 1 auto", overflowY: "auto", padding: "0", minHeight: 80 }}
-      >
-        <div style={{ padding: "10px 10px 6px" }}>
-          <div
+      {/* Search + project actions (outside the scroll area so the picker can overlay the list) */}
+      <div style={{ padding: "10px 10px 6px", flexShrink: 0, position: "relative", zIndex: 5 }}>
+        <div
+          style={{
+            padding: "0 2px 7px 4px",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 8,
+            fontFamily: "var(--font-mono)",
+            fontSize: 12,
+            color: "var(--text-dim)",
+            letterSpacing: "0.5px",
+            textTransform: "uppercase",
+          }}
+        >
+          <span>{t("projects", "Projects")}</span>
+          <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <span
+              aria-label={t("projectCount", "{count} projects").replace("{count}", String(projectGroups.length))}
+              title={t("projectCount", "{count} projects").replace("{count}", String(projectGroups.length))}
+            >
+              {projectGroups.length}
+            </span>
+            <ProjectPicker
+              variant="icon"
+              selectedCwd={selectedCwd}
+              selectedProject={selectedProject}
+              homeDir={homeDir}
+              allSessions={allSessions}
+              restoringInitialSession={Boolean(initialSessionId && !restoredRef.current)}
+              setSelectedCwd={setSelectedCwd}
+            />
+          </span>
+        </div>
+        <div style={{ position: "relative" }}>
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            aria-hidden="true"
             style={{
-              padding: "0 4px 7px",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 8,
-              fontFamily: "var(--font-mono)",
-              fontSize: 12,
+              position: "absolute",
+              left: 10,
+              top: "50%",
+              transform: "translateY(-50%)",
               color: "var(--text-dim)",
-              letterSpacing: "0.5px",
-              textTransform: "uppercase",
+              pointerEvents: "none",
             }}
           >
-            <span>{t("sessions", "Sessions")}</span>
-            <span
-              aria-label={t("sessionCount", "{count} sessions").replace("{count}", String(filteredSessions.length))}
-            >
-              {filteredSessions.length}
-            </span>
-          </div>
-          <div style={{ position: "relative" }}>
+            <circle cx="11" cy="11" r="7" />
+            <line x1="20" y1="20" x2="16.5" y2="16.5" />
+          </svg>
+          <input
+            type="search"
+            maxLength={256}
+            value={sessionFilter}
+            onChange={(event) => setSessionFilter(event.target.value)}
+            placeholder={t("searchSessions", "Search sessions")}
+            aria-label={t("searchSessions", "Search sessions")}
+            aria-description={t("sessionSearchMetadata", "Title, first message, path, branch or ID")}
+            title={t("sessionSearchMetadata", "Title, first message, path, branch or ID")}
+            style={{
+              width: "100%",
+              height: 32,
+              padding: sessionFilter ? "0 60px 0 32px" : "0 34px 0 32px",
+              border: "1px solid var(--border)",
+              borderRadius: 8,
+              background: "var(--bg-panel)",
+              color: "var(--text)",
+              fontSize: 13,
+              outline: "none",
+            }}
+          />
+          <button
+            type="button"
+            onClick={() => setSearchBody((value) => !value)}
+            aria-pressed={searchBody}
+            title={t("sessionSearchIncludeBody", "Include message text")}
+            aria-label={t("sessionSearchIncludeBody", "Include message text")}
+            className="sidebar-icon-button"
+            style={{
+              position: "absolute",
+              top: 4,
+              right: sessionFilter ? 31 : 4,
+              width: 24,
+              height: 24,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: 0,
+              border: 0,
+              borderRadius: 6,
+              background: searchBody ? "var(--accent-soft)" : "transparent",
+              color: searchBody ? "var(--accent)" : "var(--text-dim)",
+              cursor: "pointer",
+            }}
+          >
             <svg
-              width="14"
-              height="14"
+              width="13"
+              height="13"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
               strokeWidth="2"
               strokeLinecap="round"
+              strokeLinejoin="round"
               aria-hidden="true"
+            >
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+              <path d="M8 9h8M8 13h5" />
+            </svg>
+          </button>
+          {sessionFilter && (
+            <button
+              type="button"
+              onClick={() => setSessionFilter("")}
+              title={t("clearSessionSearch", "Clear session search")}
+              aria-label={t("clearSessionSearch", "Clear session search")}
               style={{
                 position: "absolute",
-                left: 10,
-                top: "50%",
-                transform: "translateY(-50%)",
+                top: 1,
+                right: 1,
+                width: 30,
+                height: 30,
+                border: 0,
+                borderRadius: 7,
+                background: "transparent",
                 color: "var(--text-dim)",
-                pointerEvents: "none",
+                cursor: "pointer",
+                fontSize: 18,
+                lineHeight: 1,
               }}
             >
-              <circle cx="11" cy="11" r="7" />
-              <line x1="20" y1="20" x2="16.5" y2="16.5" />
-            </svg>
-            <input
-              type="search"
-              maxLength={256}
-              value={sessionFilter}
-              onChange={(event) => setSessionFilter(event.target.value)}
-              placeholder={t("sessionSearchMetadata", "Title, first message, path, branch or ID")}
-              aria-label={t("searchSessions", "Search sessions")}
-              aria-description={t("sessionSearchMetadata", "Title, first message, path, branch or ID")}
-              style={{
-                width: "100%",
-                height: 34,
-                padding: "0 30px 0 32px",
-                border: "1px solid var(--border)",
-                borderRadius: 8,
-                background: "var(--bg-panel)",
-                color: "var(--text)",
-                fontSize: 13,
-                outline: "none",
-              }}
-            />
-            {sessionFilter && (
-              <button
-                type="button"
-                onClick={() => setSessionFilter("")}
-                title={t("clearSessionSearch", "Clear session search")}
-                aria-label={t("clearSessionSearch", "Clear session search")}
-                style={{
-                  position: "absolute",
-                  top: 1,
-                  right: 1,
-                  width: 32,
-                  height: 32,
-                  border: 0,
-                  borderRadius: 7,
-                  background: "transparent",
-                  color: "var(--text-dim)",
-                  cursor: "pointer",
-                  fontSize: 18,
-                  lineHeight: 1,
-                }}
-              >
-                ×
-              </button>
-            )}
-          </div>
-          <label style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 6, fontSize: 12 }}>
-            <input type="checkbox" checked={searchBody} onChange={(e) => setSearchBody(e.target.checked)} />
-            {t("sessionSearchIncludeBody", "Include message text")}
-          </label>
-          {bodySearch.pending && <span role="status">{t("searching", "Searching…")}</span>}
-          {bodySearch.incomplete && (
-            <span role="status">{t("sessionSearchIncomplete", "Some conversations could not be searched.")}</span>
+              ×
+            </button>
           )}
         </div>
+        {(bodySearch.pending || bodySearch.incomplete) && (
+          <div role="status" style={{ marginTop: 6, padding: "0 4px", fontSize: 12, color: "var(--text-dim)" }}>
+            {bodySearch.pending
+              ? t("searching", "Searching…")
+              : t("sessionSearchIncomplete", "Some conversations could not be searched.")}
+          </div>
+        )}
+      </div>
+
+      {/* Sessions grouped by project */}
+      <nav
+        aria-label={t("sessions", "Sessions")}
+        style={{ flex: "1 1 auto", overflowY: "auto", padding: "2px 6px 10px", minHeight: 80 }}
+      >
         {loading && (
           <div style={{ padding: "16px 14px", color: "var(--text-muted)", fontSize: 12 }}>
             {t("loading", "Loading…")}
           </div>
         )}
         {error && <div style={{ padding: "12px 14px", color: "var(--danger)", fontSize: 12 }}>{error}</div>}
-        {!loading && !error && !bodySearch.pending && !bodySearch.incomplete && filteredSessions.length === 0 && (
-          <div style={{ padding: "16px 14px", color: "var(--text-muted)", fontSize: 13 }}>
-            {sessionFilter.trim()
-              ? t("noMatchingSessions", "No matching sessions")
-              : t("noSessionsFound", "No sessions found")}
-          </div>
-        )}
-        <div style={{ padding: "0 6px 10px", display: "flex", flexDirection: "column", gap: 4 }}>
-          {sessionGroups.map(
-            (group) =>
-              group.nodes.length > 0 && (
-                <section key={group.id} aria-labelledby={`session-group-${group.id}`}>
-                  <div
-                    id={`session-group-${group.id}`}
-                    style={{
-                      padding: "7px 8px 4px",
-                      color: "var(--text-dim)",
-                      fontSize: 12,
-                      fontWeight: 650,
-                    }}
-                  >
-                    {group.label}
-                  </div>
-                  <div role="list" style={{ display: "flex", flexDirection: "column" }}>
-                    {group.nodes.map((node) => (
-                      <SessionTreeItem
-                        key={node.session.id}
-                        node={node}
-                        selectedSessionId={selectedSessionId}
-                        snippets={bodySearch.matches}
-                        waitingSessionIds={waitingSessionIds}
-                        runningSessionIds={runningSessionIds}
-                        unreadSessionIds={unreadSessionIds}
-                        onSelectSession={handleSelectSessionFromList}
-                        onRenamed={sessionList.refreshIfDisconnected}
-                        onSessionDeleted={handleSessionDeletedFromList}
-                        depth={0}
-                      />
-                    ))}
-                  </div>
-                </section>
-              ),
+        {!loading &&
+          !error &&
+          !bodySearch.pending &&
+          !bodySearch.incomplete &&
+          projectGroups.length === 0 &&
+          pinnedTree.length === 0 && (
+            <div style={{ padding: "16px 14px", color: "var(--text-muted)", fontSize: 13 }}>
+              {filterActive
+                ? t("noMatchingSessions", "No matching sessions")
+                : t("noSessionsFound", "No sessions found")}
+            </div>
           )}
-        </div>
+        {pinnedTree.length > 0 && (
+          <section aria-labelledby="pinned-sessions-heading" style={{ marginBottom: 6 }}>
+            <div
+              id="pinned-sessions-heading"
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 6,
+                height: 30,
+                margin: "0 4px",
+                padding: "0 6px",
+                color: "var(--text-muted)",
+                fontSize: 13,
+                fontWeight: 600,
+              }}
+            >
+              <span style={{ display: "flex", color: "var(--text-dim)" }}>
+                <PinIcon size={11} />
+              </span>
+              {t("pinnedSessions", "Pinned")}
+            </div>
+            <div role="list" style={{ display: "flex", flexDirection: "column", marginTop: 1 }}>
+              {pinnedTree.map((node) => (
+                <SessionTreeItem
+                  key={node.session.id}
+                  node={node}
+                  selectedSessionId={selectedSessionId}
+                  snippets={bodySearch.matches}
+                  waitingSessionIds={waitingSessionIds}
+                  runningSessionIds={runningSessionIds}
+                  unreadSessionIds={unreadSessionIds}
+                  onSelectSession={handleSelectSessionFromList}
+                  onRenamed={sessionList.refreshIfDisconnected}
+                  onSessionDeleted={handleSessionDeletedFromList}
+                  pinnedSessionIds={pinnedSessionIds}
+                  onTogglePinned={toggleSessionPinned}
+                  contextLabelOf={projectNameOf}
+                  depth={0}
+                />
+              ))}
+            </div>
+          </section>
+        )}
+        {projectGroups.map((group) => {
+          const display = projectNames.get(group.root);
+          return (
+            <ProjectSessionGroup
+              key={group.key}
+              group={group}
+              name={display?.name ?? group.root}
+              parentName={display?.parent ?? null}
+              homeDir={homeDir}
+              isActiveProject={worktreePathsEqual(group.root, selectedProject)}
+              collapsed={collapsedProjects.has(group.key)}
+              filterActive={filterActive}
+              selectedSessionId={selectedSessionId}
+              snippets={bodySearch.matches}
+              runningSessionIds={runningSessionIds}
+              waitingSessionIds={waitingSessionIds}
+              unreadSessionIds={unreadSessionIds}
+              onToggleCollapsed={toggleProjectCollapsed}
+              onNewSession={handleNewSessionInProject}
+              onSelectSession={handleSelectSessionFromList}
+              onRenamed={sessionList.refreshIfDisconnected}
+              onSessionDeleted={handleSessionDeletedFromList}
+              onToggleProjectPinned={toggleProjectPinned}
+              pinnedSessionIds={pinnedSessionIds}
+              onToggleSessionPinned={toggleSessionPinned}
+            />
+          );
+        })}
       </nav>
     </div>
   );

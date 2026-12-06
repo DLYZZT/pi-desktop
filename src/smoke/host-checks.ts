@@ -3,6 +3,7 @@ import path from "path";
 import type { HostManager } from "../main/host-manager";
 import { appendMainLog } from "../main/logger";
 import { runMcpUiChecks } from "./mcp-ui-checks";
+import { runPanelTabChecks } from "./panel-tab-checks";
 import { runExecutionRecoveryChecks } from "./execution-recovery-checks";
 
 export async function runSmokeHostChecks(
@@ -324,6 +325,24 @@ export async function runSmokeHostChecks(
             timestamp: Date.now(),
             usage: initialUsage,
           },
+        },
+      ]
+        .map((entry) => JSON.stringify(entry))
+        .join("\n") + "\n",
+      { flag: "wx" },
+    );
+    const movedTitle = "Smoke moved project";
+    const movedCwd = path.join(smokeRoot, "missing-project");
+    fs.writeFileSync(
+      path.join(statsSessionDir, "pi-smoke-moved.jsonl"),
+      [
+        { type: "session", version: 3, id: "pi-smoke-moved", timestamp: statsTimestamp, cwd: movedCwd },
+        {
+          type: "message",
+          id: "moved-user",
+          parentId: null,
+          timestamp: statsTimestamp,
+          message: { role: "user", content: movedTitle, timestamp: Date.now() },
         },
       ]
         .map((entry) => JSON.stringify(entry))
@@ -662,19 +681,47 @@ export async function runSmokeHostChecks(
           if (!close) throw new Error("Smoke settings dialog close button is unavailable");
           close.click();
           await until(() => !document.querySelector('[role="dialog"]'), "Smoke settings dialog did not close");
-          const sessionButton = await until(
-            () => Array.from(document.querySelectorAll('button[aria-label]')).find((button) =>
-              button.getAttribute("aria-label")?.includes(${JSON.stringify(statsSessionTitle)})
-            ),
-            "Smoke usage session did not appear in the sidebar",
-          );
-          sessionButton.click();
+          const selectSession = async (title) => {
+            const button = await until(() => Array.from(document.querySelectorAll('button[aria-label]'))
+              .find((item) => item.getAttribute('aria-label') === title), "Missing session: " + title);
+            button.click();
+            await until(() => document.querySelector('header [role="heading"]')?.textContent === title,
+              "Session title did not change to " + title);
+          };
+          await selectSession(${JSON.stringify(statsSessionTitle)});
+          await until(() => document.querySelector('header .session-branch-trigger'), "Initial branch button missing");
+          await selectSession(${JSON.stringify(movedTitle)});
+          await until(() => document.querySelector('[role="status"]')?.textContent?.includes(${JSON.stringify(movedCwd)}),
+            "Missing folder recovery action");
+          await selectSession(${JSON.stringify(statsSessionTitle)});
           const statsButton = await until(
             () => Array.from(document.querySelectorAll('button[title]')).find((button) =>
               button.getAttribute("title")?.includes("$0.0200")
             ),
             "Initial full-session cost did not reach the top bar",
           );
+          const header = statsButton.closest("header");
+          const branchButton = await until(() => header?.querySelector(".session-branch-trigger"), "Missing title bar branch button");
+          if (header.querySelectorAll(".session-branch-trigger").length !== 1)
+            throw new Error("Switching through a missing project left stale branch controls");
+          const closedPanel = document.querySelector(".right-panel-closed");
+          if (closedPanel) {
+            const home = closedPanel.querySelector(".right-panel-home-tab");
+            home.focus();
+            if (closedPanel.contains(document.activeElement)) throw new Error("A hidden panel received keyboard focus");
+          }
+          const title = header.querySelector('[role="heading"]');
+          if (title && branchButton.getBoundingClientRect().right > title.getBoundingClientRect().left + 1)
+            throw new Error("Branches must appear to the left of the session title");
+          if (branchButton.getAttribute("aria-expanded") !== "false") throw new Error("Branches must start closed");
+          branchButton.click();
+          const panel = await until(() => document.getElementById(branchButton.getAttribute("aria-controls")), "Missing branch popover");
+          const bounds = panel.getBoundingClientRect();
+          const bar = header.getBoundingClientRect();
+          if (!panel.querySelector("button") || bounds.top < bar.bottom || bounds.left < bar.left || bounds.right > bar.right + 1)
+            throw new Error("Branch choices must open below the title bar, within the chat column");
+          document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+          await until(() => !panel.isConnected && document.activeElement === branchButton, "Escape must close branches and return focus");
           statsButton.click();
           await until(
             () => document.querySelector('.session-info-popover')?.textContent?.includes("$0.0200"),
@@ -733,6 +780,7 @@ export async function runSmokeHostChecks(
       if (finalWarming.mode !== "idle" || finalSettings.cacheWarming !== "idle") {
         throw new Error("Renderer cache warming choice did not persist through Host RPC");
       }
+      await runPanelTabChecks(smokeWindow);
       await runMcpUiChecks(smokeWindow, call);
       if (process.env.PI_DESKTOP_EXECUTION_RECOVERY === "1") await runExecutionRecoveryChecks(manager);
       if (rendererSecurityViolation) {

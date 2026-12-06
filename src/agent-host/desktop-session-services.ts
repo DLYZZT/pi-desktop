@@ -1,3 +1,4 @@
+import { createLlamaProvider } from "./pi-sdk-core";
 import { bindSessionNotices } from "./transcript-settings";
 import { observeProviderRegistrations } from "./extension-diagnostics";
 import { createAgentSessionServices, getAgentDir, type SessionManager } from "@earendil-works/pi-coding-agent";
@@ -40,6 +41,8 @@ export async function createDesktopAgentSessionServices(
           }
         : {}),
       extensionFactories: [
+        // SDK consumers supply their own built-ins. The Desktop uses its existing model picker for the router.
+        { name: "llama.cpp", builtin: true, factory: (pi) => pi.registerProvider(createLlamaProvider().provider) },
         createAutoRoutingExtension(
           agentDir,
           sessionManager

@@ -1300,3 +1300,23 @@ for (const fail of [false, true]) {
     assert.deepEqual(readFileSync(f.filename), f.bytes);
   });
 }
+
+test("continuing into a new project creates its default session directory before publication", async (t) => {
+  const f = fixture();
+  const previous = process.env.PI_CODING_AGENT_SESSION_DIR;
+  delete process.env.PI_CODING_AGENT_SESSION_DIR;
+  t.after(() => {
+    process.env.PI_CODING_AGENT_SESSION_DIR = previous;
+  });
+  const sourceDir = SessionManager.create(SessionManager.open(f.filename).getCwd()).getSessionDir();
+  mkdirSync(sourceDir, { recursive: true });
+  const sourceFile = path.join(sourceDir, path.basename(f.filename));
+  renameSync(f.filename, sourceFile);
+  const targetDir = SessionManager.create(realpathSync.native(f.destination)).getSessionDir();
+  assert.equal(fs.existsSync(targetDir), false);
+  const copy = await f.handlers.forkToDirectory({ id: f.id, cwd: f.destination });
+  assert.equal(path.dirname(copy.path), targetDir);
+  assert.equal(copy.parentSessionId, f.id);
+  assert.deepEqual(readFileSync(sourceFile), f.bytes);
+  assert.deepEqual((await f.handlers.get({ id: copy.id })).toolNames, []);
+});

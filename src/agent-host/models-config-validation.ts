@@ -3,7 +3,7 @@ import path from "node:path";
 import { getPackageDir } from "@earendil-works/pi-coding-agent";
 import { Compile } from "typebox/compile";
 import type { TSchema } from "typebox";
-import type { ModelsConfigIssue } from "../contract/types.ts";
+import type { ModelsConfigIssue, OpenRouterImageSetting } from "../contract/types.ts";
 import { RpcError } from "../contract/types.ts";
 
 let validator: ReturnType<typeof Compile> | undefined;
@@ -47,16 +47,50 @@ export function preflightModelsConfig(filename: string): ModelsConfigIssue[] {
 
 const KIMI_CODING_DEFAULT_BASE_URL = "https://api.kimi.com/coding/v1";
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+function openRouterImageWarnings(providers: Record<string, unknown>): ModelsConfigIssue[] {
+  const warnings: ModelsConfigIssue[] = [];
+  const pointer = (key: string) => key.replaceAll("~", "~0").replaceAll("/", "~1");
+  function warn(path: string, target: OpenRouterImageSetting) {
+    warnings.push({
+      path,
+      openRouterImage: target,
+      message:
+        "Check the endpoint. Use openrouter-chat-images for /chat/completions or keep openrouter-images for /images. A shared Pi CLI must be 1.8.0 or newer to use the renamed API.",
+    });
+  }
+  for (const [provider, config] of Object.entries(providers)) {
+    if (!isRecord(config)) continue;
+    const base = "/providers/" + pointer(provider);
+    if (config.api === "openrouter-images") warn(base + "/api", { provider, scope: "provider" });
+    if (Array.isArray(config.models)) {
+      config.models.forEach((model, index) => {
+        if (isRecord(model) && typeof model.id === "string" && (model.api ?? config.api) === "openrouter-images")
+          warn(base + "/models/" + index + "/api", { provider, scope: "model", index, modelId: model.id });
+      });
+    }
+    if (isRecord(config.modelOverrides)) {
+      for (const [id, override] of Object.entries(config.modelOverrides)) {
+        if (isRecord(override) && (override.api ?? config.api) === "openrouter-images")
+          warn(base + "/modelOverrides/" + pointer(id) + "/api", { provider, scope: "override", modelId: id });
+      }
+    }
+  }
+  return warnings;
+}
+
 /**
  * Schema-valid settings that the installed SDK no longer interprets as before. These are warnings only:
  * proxies may use other path conventions, so the configuration is neither blocked nor rewritten.
  */
 export function inspectModelsConfigCompatibility(config: unknown): ModelsConfigIssue[] {
   const providers = (config as { providers?: unknown } | null)?.providers;
-  const kimi =
-    providers && typeof providers === "object" ? (providers as Record<string, unknown>)["kimi-coding"] : undefined;
-  if (!kimi || typeof kimi !== "object") return [];
-  const warnings: ModelsConfigIssue[] = [];
+  if (!isRecord(providers)) return [];
+  const warnings = openRouterImageWarnings(providers);
+  const kimi = providers["kimi-coding"];
+  if (!isRecord(kimi)) return warnings;
   const { baseUrl, api } = kimi as { baseUrl?: unknown; api?: unknown };
   // Schema validation reports malformed URLs.
   if (

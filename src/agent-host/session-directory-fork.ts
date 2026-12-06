@@ -1,6 +1,7 @@
+import { writeTranscript } from "./session-fork-storage";
 import fs, { type BigIntStats } from "node:fs";
 import path from "node:path";
-import { SessionManager, type SessionEntry, type SessionHeader } from "@earendil-works/pi-coding-agent";
+import { SessionManager, type SessionHeader } from "@earendil-works/pi-coding-agent";
 import type { ApiParams } from "../contract/api";
 import { RpcError } from "../contract/types";
 import { validateExistingDirectory } from "./directory-validation";
@@ -59,18 +60,6 @@ function exclusive<T>(claim: () => T): T {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "EEXIST") throw copyConflict();
     throw error;
-  }
-}
-
-/** Both inputs to the SDK and the finished transcript are private workspace files. */
-function writeTranscript(file: string, header: SessionHeader, entries: readonly SessionEntry[]): void {
-  const fd = fs.openSync(file, "wx", 0o600);
-  try {
-    fs.writeFileSync(fd, JSON.stringify(header) + "\n");
-    for (const entry of entries) fs.writeFileSync(fd, JSON.stringify(entry) + "\n");
-    fs.fsyncSync(fd);
-  } finally {
-    fs.closeSync(fd);
   }
 }
 
@@ -217,6 +206,7 @@ export async function forkSessionToDirectory(params: ApiParams<"sessions.forkToD
     const sessionDirectory = process.env.PI_CODING_AGENT_SESSION_DIR
       ? root
       : SessionManager.create(target.cwd).getSessionDir();
+    fs.mkdirSync(sessionDirectory, { recursive: true, mode: 0o700 });
     const sessionPath = path.join(sessionDirectory, path.basename(stagedPath));
     exclusive(() => workspace.claim(forkId, id, sessionPath));
     if (getRpcSession(forkId) || (await resolveSessionPath(forkId))) throw copyConflict();

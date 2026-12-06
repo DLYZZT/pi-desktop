@@ -229,3 +229,27 @@ test("name drafts survive selection and new providers but disappear with deletio
   const reloaded = modelsConfigEditorReducer(typed, { type: "config.replace", ...original });
   assert.equal(reloaded.providerNameDrafts, undefined);
 });
+
+test("OpenRouter review changes only the selected field and checks the identity of the current draft", async () => {
+  const { reviewOpenRouterImageApi } = await loadModule();
+  const original = {
+    providers: {
+      proxy: {
+        api: "openrouter-images",
+        models: [{ id: "first" }, { id: "other" }],
+        modelOverrides: { third: { api: "openrouter-images", maxTokens: 100 } },
+      },
+    },
+  };
+  const target = { provider: "proxy", scope: "model", modelId: "first", index: 0 };
+  assert.equal(reviewOpenRouterImageApi(original, { ...target, index: 1 }), original);
+  const reviewed = reviewOpenRouterImageApi(original, target);
+  assert.deepEqual(reviewed.providers.proxy.models, [{ id: "first", api: "openrouter-chat-images" }, { id: "other" }]);
+  assert.equal(reviewed.providers.proxy.api, "openrouter-images");
+  assert.deepEqual(original.providers.proxy.models, [{ id: "first" }, { id: "other" }]);
+  assert.deepEqual(
+    reviewOpenRouterImageApi(reviewed, { provider: "proxy", scope: "override", modelId: "third" }).providers.proxy
+      .modelOverrides.third,
+    { api: "openrouter-chat-images", maxTokens: 100 },
+  );
+});

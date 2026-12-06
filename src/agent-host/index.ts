@@ -2,6 +2,7 @@
  * Agent Host — utilityProcess entry.
  * Runs pi-coding-agent in-process; serves Api/Streams over MessagePort.
  */
+import "./host-environment";
 import { createRpcServer } from "../contract/rpc";
 import { registerHandlers } from "./handlers";
 import { startSessionWatcher } from "./session-watcher";

@@ -588,6 +588,40 @@ body {
   outline-offset: 2px;
 }
 
+.session-branch-trigger {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-right: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.session-branch-trigger:hover,
+.session-branch-trigger[aria-expanded="true"] {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.session-branch-popover {
+  position: absolute;
+  top: calc(100% + 4px);
+  z-index: 51;
+  width: min(320px, calc(100% - 16px));
+  max-height: min(320px, calc(100dvh - 56px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-panel);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 14%);
+}
+
 .session-actions-summary::marker,
 .session-actions-summary::-webkit-details-marker {
   display: none;
@@ -598,6 +632,56 @@ body {
 .session-menu-item:focus-visible {
   background: var(--bg-hover) !important;
   color: var(--text) !important;
+}
+
+.sidebar-icon-button:hover,
+.sidebar-icon-button:focus-visible,
+.sidebar-text-button:hover,
+.sidebar-text-button:focus-visible {
+  background: var(--bg-selected) !important;
+  color: var(--text) !important;
+}
+
+.right-panel-tab:not([data-active]):hover,
+.right-panel-home-tab:not([aria-pressed="true"]):hover {
+  background: var(--bg-hover) !important;
+  color: var(--text) !important;
+}
+
+.right-panel-tab-strip {
+  scrollbar-width: none;
+}
+
+.right-panel-tab {
+  user-select: none;
+}
+.right-panel-tab[data-drop-side="before"] {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.right-panel-tab[data-drop-side="after"] {
+  box-shadow: inset -2px 0 0 var(--accent);
+}
+
+.right-panel-tab-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.right-panel-tab-close:hover,
+.right-panel-tab-close:focus-visible {
+  background: var(--bg-selected) !important;
+  color: var(--text) !important;
+}
+
+.right-panel-home-card {
+  transition:
+    border-color 0.12s,
+    background 0.12s;
+}
+
+.right-panel-home-card:hover,
+.right-panel-home-card:focus-visible {
+  border-color: var(--accent-soft-border) !important;
+  background: var(--bg) !important;
 }
 
 .message-hover-actions,

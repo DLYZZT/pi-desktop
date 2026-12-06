@@ -398,6 +398,7 @@ export interface SessionTreeNode {
   children: SessionTreeNode[];
   label?: string;
   compressedEntryIds?: string[];
+  compressedEditableEntries?: SessionTreeEntry[];
 }
 
 export interface SessionInfo {

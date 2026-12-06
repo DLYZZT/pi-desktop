@@ -98,3 +98,32 @@ Check the current change`;
 
   assert.equal(projected.entry.preview, "/skill:review Check the current change");
 });
+
+test("compressed editable messages keep bounded previews without increasing wire depth", () => {
+  const [root] = projectSessionTreeForResponse([
+    {
+      entry: { id: "root", type: "model_change" },
+      children: [
+        {
+          entry: { id: "user", type: "message", message: { role: "user", content: "a".repeat(1000) } },
+          children: [
+            {
+              entry: { id: "custom", type: "custom_message", content: "note" },
+              children: [{ entry: { id: "leaf", type: "thinking_level_change" }, children: [] }],
+            },
+          ],
+        },
+      ],
+    },
+  ]);
+  const leaf = root.children[0];
+  assert.deepEqual(leaf.compressedEntryIds, ["user", "custom"]);
+  assert.deepEqual(
+    leaf.compressedEditableEntries.map((e) => [e.id, e.preview]),
+    [
+      ["user", "a".repeat(80)],
+      ["custom", "note"],
+    ],
+  );
+  assert.deepEqual(leaf.children, []);
+});

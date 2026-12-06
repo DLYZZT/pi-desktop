@@ -1,4 +1,4 @@
-import type { DiscoveredModel } from "@contract/types";
+import type { DiscoveredModel, OpenRouterImageSetting } from "@contract/types";
 
 export interface ModelEntry {
   id: string;
@@ -258,6 +258,40 @@ export function replaceModelEntry(
     providers: {
       ...(config.providers ?? {}),
       [providerName]: { ...provider, models },
+    },
+  };
+}
+
+export function hasOpenRouterImageSetting(config: ModelsJson, target: OpenRouterImageSetting): boolean {
+  const provider = config.providers?.[target.provider];
+  if (!provider) return false;
+  if (target.scope === "provider") return provider.api === "openrouter-images";
+  if (target.scope === "model") {
+    const model = provider.models?.[target.index];
+    return model?.id === target.modelId && (model.api ?? provider.api) === "openrouter-images";
+  }
+  const entry = provider.modelOverrides?.[target.modelId];
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
+  return (("api" in entry ? entry.api : undefined) ?? provider.api) === "openrouter-images";
+}
+
+/** Stage only the reviewed model. Other edits may have renamed or reordered it since the warning was loaded. */
+export function reviewOpenRouterImageApi(config: ModelsJson, target: OpenRouterImageSetting): ModelsJson {
+  if (target.scope === "provider" || !hasOpenRouterImageSetting(config, target)) return config;
+  const provider = config.providers![target.provider];
+  const api = "openrouter-chat-images";
+  if (target.scope === "model") {
+    return replaceModelEntry(config, target.provider, target.index, { ...provider.models![target.index], api });
+  }
+  const overrides = provider.modelOverrides!;
+  return {
+    ...config,
+    providers: {
+      ...config.providers,
+      [target.provider]: {
+        ...provider,
+        modelOverrides: { ...overrides, [target.modelId]: { ...(overrides[target.modelId] as object), api } },
+      },
     },
   };
 }

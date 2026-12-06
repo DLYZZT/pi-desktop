@@ -43,15 +43,15 @@ extraResources:
     to: toolchains/runtime-catalog.json
   - from: build/toolchains/core-catalog.json
     to: toolchains/core-catalog.json
-  - from: build/toolchains/core/${platform}-${arch}
-    to: toolchains/core/${platform}-${arch}
   - from: build/herdr/runtime-catalog.json
     to: herdr/runtime-catalog.json
 
 mac:
   extraResources:
-    - from: build/herdr/bin/${platform}-${arch}
-      to: herdr/bin/${platform}-${arch}
+    - from: build/toolchains/core/darwin-${arch}
+      to: toolchains/core/darwin-${arch}
+    - from: build/herdr/bin/darwin-${arch}
+      to: herdr/bin/darwin-${arch}
   category: public.app-category.developer-tools
   hardenedRuntime: true
   gatekeeperAssess: false
@@ -75,8 +75,10 @@ win:
       filter:
         - pi-managed-process-helper.exe
         - manifest.json
-    - from: build/herdr/bin/${platform}-${arch}
-      to: herdr/bin/${platform}-${arch}
+    - from: build/toolchains/core/win32-${arch}
+      to: toolchains/core/win32-${arch}
+    - from: build/herdr/bin/win32-${arch}
+      to: herdr/bin/win32-${arch}
   target:
     - target: nsis
       arch:
@@ -95,8 +97,10 @@ nsis:
 
 linux:
   extraResources:
-    - from: build/herdr/bin/${platform}-${arch}
-      to: herdr/bin/${platform}-${arch}
+    - from: build/toolchains/core/linux-${arch}
+      to: toolchains/core/linux-${arch}
+    - from: build/herdr/bin/linux-${arch}
+      to: herdr/bin/linux-${arch}
   executableName: pi-agent-desktop
   # Override electron-builder's unsafe default AppImage argument. Keep Chromium
   # sandboxing enabled and use an app-owned inert launch marker instead.

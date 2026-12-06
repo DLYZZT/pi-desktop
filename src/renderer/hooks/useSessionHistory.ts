@@ -332,7 +332,7 @@ export function useSessionHistory({
       if (!activeRef.current || sessionIdRef.current !== sid) return;
       const navigation = beginNavigation();
       try {
-        const result = await getSessionContext(sid, leafId ?? undefined, {
+        const result = await getSessionContext(sid, leafId, {
           maxTurns: INITIAL_HISTORY_TURNS,
           maxBytes: HISTORY_PAGE_MAX_BYTES,
         });

@@ -15,6 +15,8 @@ interface Props {
   allSessions: SessionInfo[];
   restoringInitialSession: boolean;
   setSelectedCwd: (cwd: string | null) => void;
+  /** "icon" renders a compact "Open project" button without the recent list. */
+  variant?: "field" | "icon";
 }
 
 export function ProjectPicker({
@@ -24,6 +26,7 @@ export function ProjectPicker({
   allSessions,
   restoringInitialSession,
   setSelectedCwd,
+  variant = "field",
 }: Props) {
   const { t } = useI18n();
   const deferFocus = useDeferredFocus();
@@ -35,28 +38,39 @@ export function ProjectPicker({
   const [customPathValidating, setCustomPathValidating] = useState(false);
   const customPathInputRef = useRef<HTMLInputElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
-  const commitCustomPath = useCallback(async () => {
-    const path = isAbsoluteLocalFilePath(customPathValue) ? customPathValue : customPathValue.trim();
-    if (!path || customPathValidating) return;
-
-    setCustomPathValidating(true);
-    setCustomPathError(null);
-    try {
-      const result = await call("system.validateCwd", { path: path });
-      if (!result.ok) {
-        setCustomPathError(result.error ?? t("invalidDirectory", "Invalid directory"));
-        return;
+  const openDirectory = useCallback(
+    async (path: string) => {
+      setCustomPathValidating(true);
+      setCustomPathError(null);
+      try {
+        const result = await call("system.validateCwd", { path });
+        if (!result.ok) {
+          setCustomPathValue(path);
+          setCustomPathOpen(true);
+          setCustomPathError(
+            result.reason === "not-directory"
+              ? t("projectPathNotDirectory", "Not a directory")
+              : t("projectPathNotFound", "Directory does not exist"),
+          );
+          return;
+        }
+        setSelectedCwd(result.path ?? path);
+        setCustomPathOpen(false);
+        setCustomPathValue("");
+        setDropdownOpen(false);
+      } catch (e) {
+        setCustomPathError(e instanceof Error ? e.message : String(e));
+      } finally {
+        setCustomPathValidating(false);
       }
-      setSelectedCwd(result.path ?? path);
-      setCustomPathOpen(false);
-      setCustomPathValue("");
-      setDropdownOpen(false);
-    } catch (e) {
-      setCustomPathError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setCustomPathValidating(false);
-    }
-  }, [customPathValue, customPathValidating, setSelectedCwd, t]);
+    },
+    [setSelectedCwd, t],
+  );
+
+  const commitCustomPath = () => {
+    const path = isAbsoluteLocalFilePath(customPathValue) ? customPathValue : customPathValue.trim();
+    if (path && !customPathValidating) return openDirectory(path);
+  };
 
   const handleDefaultCwd = useCallback(async () => {
     try {
@@ -78,20 +92,11 @@ export function ProjectPicker({
     try {
       const dir = await window.piBridge?.selectDirectory?.();
       if (!dir) return;
-      const result = await call("system.validateCwd", { path: dir });
-      if (!result.ok) {
-        setCustomPathError(result.error ?? t("invalidDirectory", "Invalid directory"));
-        return;
-      }
-      setSelectedCwd(result.path ?? dir);
-      setCustomPathOpen(false);
-      setCustomPathValue("");
-      setCustomPathError(null);
-      setDropdownOpen(false);
+      await openDirectory(dir);
     } catch (e) {
       setCustomPathError(e instanceof Error ? e.message : String(e));
     }
-  }, [setSelectedCwd, t]);
+  }, [openDirectory]);
 
   // Close dropdowns on outside click
   useEffect(() => {
@@ -108,7 +113,8 @@ export function ProjectPicker({
     return () => document.removeEventListener("mousedown", handler);
   }, []);
 
-  const recentProjects = getRecentProjects(allSessions);
+  const iconOnly = variant === "icon";
+  const recentProjects = iconOnly ? [] : getRecentProjects(allSessions);
   const showProjectFilter = recentProjects.length > 8;
   const visibleProjects = projectFilter.trim()
     ? recentProjects.filter((p) => p.toLowerCase().includes(projectFilter.trim().toLowerCase()))
@@ -116,58 +122,99 @@ export function ProjectPicker({
 
   return (
     <div ref={dropdownRef} style={{ position: "relative" }}>
-      <button
-        onClick={() => setDropdownOpen((v) => !v)}
-        title={selectedProject ?? selectedCwd ?? ""}
-        style={{
-          width: "100%",
-          display: "flex",
-          alignItems: "center",
-          padding: "6px 10px",
-          background: selectedCwd ? "var(--bg-hover)" : "var(--accent-soft)",
-          border: selectedCwd ? "1px solid var(--border)" : "1px solid var(--accent-soft-border)",
-          borderRadius: 7,
-          cursor: "pointer",
-          fontSize: 12,
-          color: "var(--text)",
-          textAlign: "left",
-          transition: "border-color 0.15s, background 0.15s",
-        }}
-      >
-        {selectedCwd ? (
-          <PathLabel
-            text={abbreviateHomePath(selectedProject ?? selectedCwd, homeDir)}
-            style={{
-              flex: 1,
-              fontFamily: "var(--font-mono)",
-              fontSize: 11,
-              color: "var(--text)",
-            }}
-          />
-        ) : (
-          <span
-            style={{
-              flex: 1,
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
-              fontFamily: "var(--font-mono)",
-              fontSize: 11,
-              color: "var(--text-dim)",
-            }}
+      {iconOnly ? (
+        <button
+          type="button"
+          onClick={() => setDropdownOpen((v) => !v)}
+          title={t("openProject", "Open project")}
+          aria-label={t("openProject", "Open project")}
+          aria-expanded={dropdownOpen}
+          className="sidebar-icon-button"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            width: 24,
+            height: 24,
+            padding: 0,
+            background: dropdownOpen ? "var(--bg-hover)" : "transparent",
+            border: "none",
+            borderRadius: 6,
+            color: dropdownOpen ? "var(--text)" : "var(--text-dim)",
+            cursor: "pointer",
+          }}
+        >
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
           >
-            {restoringInitialSession ? "" : t("selectProjectEllipsis", "Select project…")}
-          </span>
-        )}
-      </button>
+            <path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+            <line x1="12" y1="11" x2="12" y2="17" />
+            <line x1="9" y1="14" x2="15" y2="14" />
+          </svg>
+        </button>
+      ) : (
+        <button
+          onClick={() => setDropdownOpen((v) => !v)}
+          title={selectedProject ?? selectedCwd ?? ""}
+          style={{
+            width: "100%",
+            display: "flex",
+            alignItems: "center",
+            padding: "6px 10px",
+            background: selectedCwd ? "var(--bg-hover)" : "var(--accent-soft)",
+            border: selectedCwd ? "1px solid var(--border)" : "1px solid var(--accent-soft-border)",
+            borderRadius: 7,
+            cursor: "pointer",
+            fontSize: 12,
+            color: "var(--text)",
+            textAlign: "left",
+            transition: "border-color 0.15s, background 0.15s",
+          }}
+        >
+          {selectedCwd ? (
+            <PathLabel
+              text={abbreviateHomePath(selectedProject ?? selectedCwd, homeDir)}
+              style={{
+                flex: 1,
+                fontFamily: "var(--font-mono)",
+                fontSize: 11,
+                color: "var(--text)",
+              }}
+            />
+          ) : (
+            <span
+              style={{
+                flex: 1,
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+                fontFamily: "var(--font-mono)",
+                fontSize: 11,
+                color: "var(--text-dim)",
+              }}
+            >
+              {restoringInitialSession ? "" : t("selectProjectEllipsis", "Select project…")}
+            </span>
+          )}
+        </button>
+      )}
 
       <AnimatedDropdown
         open={dropdownOpen}
         style={{
           position: "absolute",
           top: "calc(100% + 4px)",
-          left: 0,
+          left: iconOnly ? undefined : 0,
           right: 0,
+          width: iconOnly ? 220 : undefined,
           zIndex: 100,
           background: "var(--bg)",
           border: "1px solid var(--border)",

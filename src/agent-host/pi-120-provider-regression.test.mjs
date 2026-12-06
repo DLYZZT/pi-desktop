@@ -253,3 +253,37 @@ test("Haiku 5.5 supports max while OpenAI decision availability follows the cred
     assert.ok(runtime.getModels().every((model) => (model.type ?? "chat") === "chat"));
   }
 });
+
+test("offline OpenRouter image catalogs migrate pre-1.8 entries and preserve an already mixed catalog", async (t) => {
+  for (const mixed of [false, true]) {
+    const root = mkdtempSync(path.join(tmpdir(), "pi-180-catalog-"));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const modelsPath = path.join(root, "models.json");
+    writeFileSync(modelsPath, JSON.stringify({ providers: {} }));
+    const runtime = await ModelRuntime.create({
+      modelsPath,
+      refreshOnCreate: false,
+      credentials: {
+        read: async () => undefined,
+        list: async () => [],
+        modify: async () => {
+          throw Error("read only");
+        },
+        delete: async () => {
+          throw Error("read only");
+        },
+      },
+    });
+    const image = runtime.getModelsOfType("image", "openrouter")[0];
+    const models = [{ ...image, id: "fixture-one", api: "openrouter-images" }];
+    if (mixed) models.push({ ...image, id: "fixture-two", api: "openrouter-chat-images" });
+    writeFileSync(path.join(root, "models-store.json"), JSON.stringify({ openrouter: { models, checkedAt: 1 } }));
+    await runtime.refresh({ allowNetwork: false, providers: ["openrouter"] });
+    assert.equal(
+      runtime.getModelOfType("image", "openrouter", "fixture-one")?.api,
+      mixed ? "openrouter-images" : "openrouter-chat-images",
+    );
+    if (mixed)
+      assert.equal(runtime.getModelOfType("image", "openrouter", "fixture-two")?.api, "openrouter-chat-images");
+  }
+});

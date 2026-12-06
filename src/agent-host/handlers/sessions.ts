@@ -181,7 +181,9 @@ export function createSessionHandlers({
         const openMs = performance.now() - openStartedAt;
 
         const contextStartedAt = performance.now();
-        const leafId = sm.getLeafId();
+        const live = getRpcSession(id);
+        const liveLeafId = live?.isAlive() ? live.inner.sessionManager.getLeafId() : undefined;
+        const leafId = liveLeafId === null || (liveLeafId && sm.getEntry(liveLeafId)) ? liveLeafId : sm.getLeafId();
         const tree = projectSessionTreeForResponse(sm.getTree() as never) as SessionTreeNode[];
         const historyRevision = buildHistoryRevision(filePath, id);
         const context = buildSessionHistoryPage({
@@ -249,7 +251,11 @@ export function createSessionHandlers({
     },
 
     context: async (params) => {
-      const { id, leafId, historyWindow } = params as { id: string; leafId?: string; historyWindow?: HistoryWindow };
+      const { id, leafId, historyWindow } = params as {
+        id: string;
+        leafId?: string | null;
+        historyWindow?: HistoryWindow;
+      };
       const filePath = await requireSessionPath(id);
       const { manager, entries } = getSessionContentSnapshot(filePath);
       const context = buildSessionHistoryPage({

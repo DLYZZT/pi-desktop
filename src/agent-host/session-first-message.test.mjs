@@ -72,3 +72,34 @@ test("the first user message persists before any reply and remains readable, ind
   assert.equal(forkInfo.messageCount, 1);
   assert.notEqual(forkInfo.id, info.id);
 });
+
+test("an archived session forks into its cwd store or explicit directory, even before the first message", async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), "pi-180-fork-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const old = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = root;
+  t.after(() => {
+    if (old === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = old;
+  });
+  const { forkMessageSession } = await import("./session-fork-storage.ts");
+  const cwd = path.join(root, "workspace"),
+    archive = path.join(root, "archive");
+  const source = SessionManager.create(cwd, archive);
+  const parent = source.appendMessage({ role: "user", content: "original", timestamp: 1 });
+  const file = source.getSessionFile(),
+    before = readFileSync(file);
+  for (const custom of [undefined, archive]) {
+    const manager = SessionManager.open(file, custom);
+    for (const anchor of [null, parent]) {
+      const child = forkMessageSession(manager.getCwd(), manager.getSessionDir(), file, anchor);
+      const opened = SessionManager.open(child.file);
+      assert.equal(path.dirname(child.file), custom ?? SessionManager.create(cwd).getSessionDir());
+      assert.equal(opened.getSessionId(), child.manager.getSessionId());
+      assert.equal(opened.getHeader().parentSession, file);
+      assert.equal(opened.getCwd(), manager.getCwd());
+      assert.equal(opened.getEntries().length, anchor ? 1 : 0);
+    }
+  }
+  assert.deepEqual(readFileSync(file), before);
+});

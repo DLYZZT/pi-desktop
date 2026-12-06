@@ -564,8 +564,10 @@ test("file, git, worktree, skill, plugin, and system handlers return contract-sh
   assert.deepEqual(await handlers["system.validateCwd"]({ path: project }), { ok: true, path: project });
   assert.deepEqual(await handlers["system.validateCwd"]({ path: outsideFile }), {
     ok: false,
+    reason: "not-directory",
     error: "Not a directory",
   });
+  assert.equal((await handlers["system.validateCwd"]({ path: path.join(base, "missing") })).reason, "not-found");
   await assert.rejects(
     handlers["system.allowRoot"]({ path: outsideFile }),
     (error) => error.code === "BAD_REQUEST" && /Not a directory/.test(error.message),

@@ -110,11 +110,15 @@ async function gitRaw(cwd: string, args: string[]): Promise<string> {
 export async function getGitStatus(cwd: string): Promise<GitStatusResult> {
   try {
     const [branchRaw, status] = await Promise.all([
-      git(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]),
+      git(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"]).catch((error: unknown) => {
+        if ((error as { code?: number }).code === 1) return null; // detached HEAD
+        throw error;
+      }),
       gitRaw(cwd, ["status", "--porcelain=v1", "-z", "--untracked-files=normal"]),
     ]);
-    return parseGitStatusPorcelain(status, branchRaw && branchRaw !== "HEAD" ? branchRaw : null);
-  } catch {
+    return parseGitStatusPorcelain(status, branchRaw);
+  } catch (error) {
+    if (!/^fatal: not a git repository\b/m.test(extractGitError(error))) throw error;
     return {
       isGit: false,
       branch: null,

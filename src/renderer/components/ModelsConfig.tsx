@@ -9,6 +9,8 @@ import {
   deleteProviderTransition,
   modelsConfigEditorReducer,
   replaceModelEntry,
+  reviewOpenRouterImageApi,
+  hasOpenRouterImageSetting,
   selectionAfterProviderRename,
   setProviderBaseUrl,
   type ModelEntry,
@@ -65,6 +67,10 @@ export function ModelsConfig({
   const [azureUpgrade, setAzureUpgrade] = useState<AzureUpgradeReport>();
   const [configIssues, setConfigIssues] = useState<ModelsConfigIssue[]>([]);
   const [configWarnings, setConfigWarnings] = useState<ModelsConfigIssue[]>([]);
+  const visibleConfigWarnings = configWarnings.filter(
+    ({ openRouterImage }) => !openRouterImage || hasOpenRouterImageSetting(config, openRouterImage),
+  );
+
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -553,7 +559,7 @@ export function ModelsConfig({
               items={configIssues}
             />
           )}
-          {configWarnings.length > 0 && (
+          {visibleConfigWarnings.length > 0 && (
             <ConfigIssueList
               role="status"
               color="var(--warning)"
@@ -568,7 +574,8 @@ export function ModelsConfig({
                       "These settings are valid and remain active, but may not work with the current Pi runtime. Review them before relying on these providers.",
                     )
               }
-              items={configWarnings}
+              items={visibleConfigWarnings}
+              onReviewImage={(target) => setConfig((current) => reviewOpenRouterImageApi(current, target))}
             />
           )}
           {/* Body */}
@@ -904,21 +911,54 @@ function ConfigIssueList({
   color,
   intro,
   items,
+  onReviewImage,
 }: {
   role: "alert" | "status";
   color: string;
   intro: string;
   items: ModelsConfigIssue[];
+  onReviewImage?: (target: NonNullable<ModelsConfigIssue["openRouterImage"]>) => void;
 }) {
+  const { t } = useI18n();
   return (
     <div role={role} style={{ padding: "10px 18px", color, maxHeight: 180, overflow: "auto" }}>
       <p>{intro}</p>
       <ul>
-        {items.map((item, index) => (
-          <li key={`${item.path}:${index}`}>
-            <code>{item.path}</code>: {item.message}
-          </li>
-        ))}
+        {items.map((item, index) => {
+          const target = item.openRouterImage;
+          return (
+            <li key={`${item.path}:${index}`}>
+              <code>{item.path}</code>{" "}
+              {target ? (
+                <>
+                  <strong>
+                    {target.provider}
+                    {target.scope === "provider" ? "" : " / " + target.modelId}
+                  </strong>{" "}
+                  {t(
+                    "modelReviewImageApi",
+                    "Keep openrouter-images for /images. For /chat/completions, select the chat image API and save. Shared CLI profiles require Pi 1.8.0 or newer for that API.",
+                  )}
+                  {target.scope === "provider" ? (
+                    <>
+                      {" "}
+                      {t(
+                        "modelReviewImageDefault",
+                        "This is the provider default. Review each model that inherits it before changing the default in provider settings.",
+                      )}
+                    </>
+                  ) : (
+                    <button type="button" className="btn" onClick={() => onReviewImage?.(target)}>
+                      {t("modelUseChatImages", "Use chat image API")}
+                    </button>
+                  )}
+                </>
+              ) : (
+                item.message
+              )}
+            </li>
+          );
+        })}
       </ul>
     </div>
   );

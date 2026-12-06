@@ -236,22 +236,12 @@ export class HostManager {
     this.managedProcessOwnerReady = false;
     this.setStatus("starting");
 
-    // utilityProcess.fork rejects undefined env values
-    const env: Record<string, string> = {};
-    for (const [k, v] of Object.entries(process.env)) {
-      if (typeof v === "string") env[k] = v;
-    }
-    // Host must NOT run as pure node — it needs parentPort from utilityProcess
-    delete env.ELECTRON_RUN_AS_NODE;
-    env.PI_AGENT_HOST = "1";
-    env.PI_DESKTOP_USER_DATA = app.getPath("userData");
-    env.PI_DESKTOP_VERSION = app.getVersion();
-
+    // An explicit Electron env map drops entries with empty values. Git uses
+    // those values in ordered GIT_CONFIG_KEY_n / GIT_CONFIG_VALUE_n pairs.
     const spawnResult = trySpawnHost(() =>
-      utilityProcess.fork(this.hostEntry, [], {
+      utilityProcess.fork(this.hostEntry, [app.getPath("userData"), app.getVersion()], {
         serviceName: "pi-agent-host",
         stdio: "pipe",
-        env,
       }),
     );
     if (!spawnResult.ok) {

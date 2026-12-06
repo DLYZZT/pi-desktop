@@ -71,3 +71,19 @@ test("BranchNavigator installs and removes both inline dismiss listeners", () =>
   assert.match(source, /document\.removeEventListener\("keydown", handleDismiss\)/);
   assert.match(source, /document\.removeEventListener\("pointerdown", handleDismiss, true\)/);
 });
+
+test("editable previews in compressed paths are reachable and active ancestors stop at the actual leaf", () => {
+  const root = node("root");
+  root.entry.role = "user";
+  const leaf = node("leaf", [], ["one", "two"]);
+  leaf.compressedEditableEntries = [
+    { id: "one", type: "custom_message", preview: "original" },
+    { id: "two", type: "message", role: "user" },
+  ];
+  root.children = [leaf];
+  assert.deepEqual(
+    flattenBranchTree([root]).map((r) => r.representative.entry.id),
+    ["root", "one", "two", "leaf"],
+  );
+  assert.deepEqual([...buildActivePath([root], "one")], ["one", "root"]);
+});

@@ -30,7 +30,7 @@ export interface BuiltinAgentCommands {
   get_state: Command<Empty, SessionRuntimeState>;
   set_model: Command<{ provider: string; modelId: string }, { id: string; provider: string }>;
   fork: Command<{ entryId: string }, { cancelled: true } | { cancelled: false; newSessionId: string }>;
-  navigate_tree: Command<{ targetId: string }, { cancelled: boolean }>;
+  navigate_tree: Command<{ targetId: string }, { cancelled: boolean; leafId?: string | null; editorText?: string }>;
   set_thinking_level: Command<{ level: ThinkingLevel }, null>;
   compact: Command<{ customInstructions?: string }, { tokensBefore?: number; estimatedTokensAfter?: number }>;
   set_session_name: Command<{ name: string }, null>;
