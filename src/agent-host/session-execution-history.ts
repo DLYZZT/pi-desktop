@@ -258,6 +258,24 @@ export class SessionExecutionHistory {
       },
     };
   }
+  private async executionSnapshot(messages: readonly { role: string; customType?: string; content?: unknown }[]) {
+    const page = await this.query(
+      { limit: 8 },
+      getAgentSessionSource(this.manager) === "channel" ? "channel" : "local",
+      true,
+    );
+    if (!page.records.length && !this.writeFailures.size) return;
+    const records = page.records.map(({ executionId, toolName, status, resourceRefs }) => ({
+      executionId,
+      toolName,
+      status,
+      resourceRefs,
+    }));
+    const customType = "pi-desktop-execution-state";
+    const content = `Recorded tool execution states (historical observations): ${JSON.stringify(records)}. History complete: ${page.complete}. Persistence failures: ${JSON.stringify([...this.writeFailures.values()])}. Use tool_history_get for original results and verification before repeating interrupted effects.`;
+    const previous = messages.findLast((message) => message.role === "custom" && message.customType === customType);
+    if (previous?.content !== content) return { customType, content, display: false };
+  }
   extension() {
     return {
       name: "pi-desktop-execution-history",
@@ -289,31 +307,15 @@ export class SessionExecutionHistory {
             this.writeFailures.set(this.key(event.toolCallId), "Execution completion was not durably recorded");
           }
         });
-        pi.on("context", async (event) => {
-          const page = await this.query(
-            { limit: 8 },
-            getAgentSessionSource(this.manager) === "channel" ? "channel" : "local",
-            true,
-          );
-          if (!page.records.length && !this.writeFailures.size) return;
-          const records = page.records.map(({ executionId, toolName, status, resourceRefs }) => ({
-            executionId,
-            toolName,
-            status,
-            resourceRefs,
-          }));
-          return {
-            messages: [
-              ...event.messages,
-              {
-                role: "custom",
-                customType: "pi-desktop-execution-state",
-                content: `Recorded tool execution states (historical observations): ${JSON.stringify(records)}. History complete: ${page.complete}. Persistence failures: ${JSON.stringify([...this.writeFailures.values()])}. Use tool_history_get for original results and verification before repeating interrupted effects.`,
-                display: false,
-                timestamp: Date.now(),
-              },
-            ],
-          };
+        pi.on("before_agent_start", async (_event, ctx) => {
+          const snapshot = await this.executionSnapshot(ctx.sessionManager.buildSessionProjection().messages);
+          if (snapshot) return { message: snapshot };
+        });
+        // Keep the observation where the model first saw it, including on replay.
+        pi.on("turn_end", async (event) => {
+          if (!event.toolResults.length && !this.writeFailures.size) return;
+          const snapshot = await this.executionSnapshot(event.context.contextMessages);
+          if (snapshot) return { entries: [...event.entries, { type: "custom_message", ...snapshot }] };
         });
       },
     };
