@@ -1,3 +1,4 @@
+import { useModelPicker, ModelPickerControls, ModelLabel, FavoriteModelButton } from "./ModelPickerControls";
 import { useState, useEffect } from "react";
 import { SectionTitle } from "../form-controls";
 import { useI18n } from "@/i18n";
@@ -25,14 +26,8 @@ export function ManagedModelsControl({
   useEffect(() => setQuery(""), [providerId]);
 
   const providerModels = (preferences?.models ?? []).filter((model) => model.provider === providerId);
-  const normalizedQuery = query.trim().toLocaleLowerCase();
-  const visibleModels = normalizedQuery
-    ? providerModels.filter(
-        (model) =>
-          model.name.toLocaleLowerCase().includes(normalizedQuery) ||
-          model.id.toLocaleLowerCase().includes(normalizedQuery),
-      )
-    : providerModels;
+  const picker = useModelPicker(providerModels, query);
+  const visibleModels = picker.groups[0]?.options ?? [];
   const enabledCount = preferences
     ? providerModels.filter((model) => isModelEnabled(model, preferences.enabledModels)).length
     : 0;
@@ -119,27 +114,7 @@ export function ManagedModelsControl({
             </button>
           </div>
 
-          {providerModels.length > 8 && (
-            <input
-              type="search"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder={t("modelSearchModels", "Search models…")}
-              aria-label={t("modelSearchProviderModels", "Search provider models")}
-              style={{
-                width: "100%",
-                boxSizing: "border-box",
-                padding: "6px 9px",
-                background: "var(--bg)",
-                border: "1px solid var(--border)",
-                borderRadius: 5,
-                color: "var(--text)",
-                fontSize: 12,
-                outline: "none",
-              }}
-            />
-          )}
-
+          <ModelPickerControls picker={picker} query={query} onQuery={setQuery} />
           <div
             style={{
               display: "flex",
@@ -153,56 +128,73 @@ export function ManagedModelsControl({
             {visibleModels.map((model, index) => {
               const enabled = isModelEnabled(model, preferences.enabledModels);
               return (
-                <label
-                  key={`${model.provider}/${model.id}`}
+                <div
+                  key={model.id}
                   style={{
                     display: "flex",
-                    alignItems: "flex-start",
-                    gap: 9,
-                    padding: "8px 10px",
+                    alignItems: "center",
                     borderTop: index > 0 ? "1px solid var(--border)" : undefined,
-                    cursor: saving ? "not-allowed" : "pointer",
+                    paddingRight: 6,
                   }}
                 >
-                  <input
-                    type="checkbox"
-                    checked={enabled}
-                    disabled={saving}
-                    onChange={(event) =>
-                      void onChange(
-                        toggleModelEnabled(preferences.models, preferences.enabledModels, model, event.target.checked),
-                      )
-                    }
-                    style={{ margin: "2px 0 0", accentColor: "var(--accent)", flexShrink: 0 }}
-                  />
-                  <span style={{ minWidth: 0 }}>
-                    <span
-                      style={{
-                        display: "block",
-                        color: "var(--text)",
-                        fontSize: 12,
-                        lineHeight: 1.35,
-                        overflowWrap: "anywhere",
-                      }}
-                    >
-                      {model.name}
-                    </span>
-                    {model.name !== model.id && (
-                      <code
+                  <label
+                    style={{
+                      display: "flex",
+                      alignItems: "flex-start",
+                      gap: 9,
+                      padding: "8px 10px",
+                      flex: 1,
+                      minWidth: 0,
+                      cursor: saving ? "not-allowed" : "pointer",
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={enabled}
+                      disabled={saving}
+                      onChange={(event) =>
+                        void onChange(
+                          toggleModelEnabled(
+                            preferences.models,
+                            preferences.enabledModels,
+                            model,
+                            event.target.checked,
+                          ),
+                        )
+                      }
+                      style={{ margin: "2px 0 0", accentColor: "var(--accent)", flexShrink: 0 }}
+                    />
+                    <span style={{ minWidth: 0 }}>
+                      <span
                         style={{
                           display: "block",
-                          marginTop: 2,
-                          color: "var(--text-dim)",
-                          fontSize: 10,
-                          fontFamily: "var(--font-mono)",
+                          color: "var(--text)",
+                          fontSize: 12,
+                          lineHeight: 1.35,
                           overflowWrap: "anywhere",
                         }}
                       >
-                        {model.id}
-                      </code>
-                    )}
-                  </span>
-                </label>
+                        {model.name}
+                        <ModelLabel label={model.label} />
+                      </span>
+                      {model.name !== model.id && (
+                        <code
+                          style={{
+                            display: "block",
+                            marginTop: 2,
+                            color: "var(--text-dim)",
+                            fontSize: 10,
+                            fontFamily: "var(--font-mono)",
+                            overflowWrap: "anywhere",
+                          }}
+                        >
+                          {model.id}
+                        </code>
+                      )}
+                    </span>
+                  </label>
+                  <FavoriteModelButton model={model} favorites={picker.favorites} />
+                </div>
               );
             })}
             {visibleModels.length === 0 && (

@@ -191,7 +191,11 @@ export function desktopMcpExtensions(
         });
         pi.on("before_agent_start", async (event, ctx) => {
           service.resetPermissionRequests(ctx.sessionManager.getSessionId());
-          const section = await service.preparePrompt(ctx.sessionManager.getSessionId(), ctx.signal);
+          const section = await service.preparePrompt(
+            ctx.sessionManager.getSessionId(),
+            ctx.signal,
+            event.systemPromptOptions.sections.codemode,
+          );
           if (section) event.systemPromptOptions.sections.mcp_servers = section;
           else delete event.systemPromptOptions.sections.mcp_servers;
         });

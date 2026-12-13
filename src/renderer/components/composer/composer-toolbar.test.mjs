@@ -318,3 +318,35 @@ test("image input capabilities distinguish providers sharing a model ID and virt
   assert.ok(labels.includes("Other modelSupports images"));
   assert.ok(labels.includes("AutoDepends on routed model"));
 });
+
+test("model labels and exact IDs are searchable, favorites remain independent of session selection", async (t) => {
+  const f = await mount(t);
+  const storage = new Map();
+  globalThis.window.localStorage = { getItem: (key) => storage.get(key) ?? null, setItem: (k, v) => storage.set(k, v) };
+  await f.update({
+    modelList: [
+      { provider: "first", id: "same-id", name: "Chosen model", rank: 0, label: "preset" },
+      { provider: "first", id: "draft", name: "Another model", rank: 3, label: "hf cache" },
+      { provider: "second", id: "draft", name: "Other model" },
+    ],
+  });
+  await f.clickText("Chosen model");
+  const rows = () =>
+    f.root
+      .findAll((node) => node.type === "button" && node.props.title?.startsWith("first/"))
+      .map((node) => node.props.title);
+  assert.deepEqual(rows(), ["first/same-id", "first/draft"]);
+  await f.clickLabel("Add first/draft to favorites");
+  assert.deepEqual(rows(), ["first/draft", "first/same-id"]);
+  assert.equal(storage.size, 1);
+  const query = (value) =>
+    act(async () => f.root.findByProps({ type: "search" }).props.onChange({ target: { value } }));
+  await query("HF CACHE");
+  assert.deepEqual(rows(), ["first/draft"]);
+  await query("same-id");
+  assert.deepEqual(rows(), ["first/same-id"]);
+  await query("");
+  await f.clickLabel("Remove first/draft from favorites");
+  assert.deepEqual(rows(), ["first/same-id", "first/draft"]);
+  assert.deepEqual(f.actions, []);
+});

@@ -267,7 +267,10 @@ test("skill install capability recovery retries the same package, scope and cwd 
   await fixture.click("Search");
   assert.deepEqual(fixture.next("skills.search").params, { query: "fixture" });
   await fixture.reply("skills.search", { results: [{ package: "owner/repo@fixture", installs: 1, url: "" }] });
+  assert.ok(fixture.text().includes("~/.pi/agent/skills/"));
   await fixture.click("project");
+  assert.ok(fixture.text().includes("/one/.pi/skills/"));
+  assert.ok(!fixture.text().includes("/one/.pi/agent/skills/"));
   await fixture.click("Install");
   const expected = { package: "owner/repo@fixture", scope: "project", cwd: "/one" };
   assert.deepEqual(fixture.next("skills.install").params, expected);
@@ -301,6 +304,29 @@ test("plugin mutations preserve parameters, structured capability retry and retu
   assert.equal(fixture.next("plugins.set").params.action, "update");
   await fixture.reject("plugins.set", new RpcError({ code: "INTERNAL", message: "fixture update failed" }));
   assert.match(fixture.text(), /fixture update failed/);
+});
+
+test("a stale removal snapshot never reports success and the last removal leaves reload available", async (t) => {
+  const fixture = await mount(t, "plugins");
+  const item = plugin({ source: "../../plugin" });
+  await fixture.reply("plugins.list", plugins([item]));
+  await fixture.click("Remove");
+  assert.deepEqual(fixture.next("plugins.set").params, {
+    action: "remove",
+    cwd: "/one",
+    scope: "project",
+    source: item.source,
+  });
+  await fixture.reply("plugins.set", plugins([item]));
+  assert.match(fixture.text(), /still configured/);
+  assert.doesNotMatch(fixture.text(), /Package removed/);
+  await fixture.click("Remove");
+  await fixture.reply("plugins.set", plugins([]));
+  assert.match(fixture.text(), /Package removed/);
+  await fixture.click("Reload session");
+  await fixture.reply("agent.command", {});
+  await fixture.reply("plugins.list", plugins([]));
+  assert.match(fixture.text(), /Session reloaded/);
 });
 
 test("plugin session reload uses the same session and notifies its parent only after command success", async (t) => {

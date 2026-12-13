@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { rm } from "node:fs/promises";
 import {
   existsSync,
   lstatSync,
@@ -6,7 +7,6 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
-  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -42,7 +42,8 @@ function fixture(t) {
     cwd = path.join(root, "project");
   mkdirSync(agent);
   mkdirSync(path.join(cwd, ".pi"), { recursive: true });
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  // A provider's asynchronous catalog refresh may still be releasing its lock.
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
   const write = (file, value) => writeFileSync(file, JSON.stringify(value, null, 2) + "\n", { mode: 0o600 });
   return { root, agent, cwd, write };
 }

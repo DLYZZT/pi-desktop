@@ -1,16 +1,11 @@
 import { type ReactNode, memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { ModelCatalogStatus, ModelImageInput } from "@contract/types";
+import type { ModelInfo, ModelCatalogStatus, ModelImageInput } from "@contract/types";
 import { useI18n } from "@/i18n";
 import { scaledChatFont } from "@/lib/chat-appearance";
 import type { ToolPreset, SelectableToolPreset } from "@shared/tool-presets";
 import { thinkingMenuLevels, type ThinkingLevelOption } from "@shared/thinking-levels";
-
-interface ModelOption {
-  provider: string;
-  modelId: string;
-  name: string;
-}
+import { useModelPicker, ModelPickerControls, ModelLabel, FavoriteModelButton } from "../models/ModelPickerControls";
 
 export interface ComposerToolbarOptions {
   onAbort: () => void;
@@ -20,7 +15,7 @@ export interface ComposerToolbarOptions {
   modelImageInputs?: Record<string, ModelImageInput>;
   modelNames?: Record<string, string>;
   modelStatus?: ReactNode;
-  modelList?: { id: string; name: string; provider: string }[];
+  modelList?: ModelInfo[];
   modelCatalog?: ModelCatalogStatus;
   modelRefreshing?: boolean;
   onModelChange?: (provider: string, modelId: string) => void;
@@ -48,16 +43,6 @@ const TOOL_PRESET_MAP: Record<"off" | "default" | "full", "none" | "default" | "
   default: "default",
   full: "full",
 };
-const MODEL_OPTION_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
-
-function compareModelOptions(a: ModelOption, b: ModelOption): number {
-  return (
-    MODEL_OPTION_COLLATOR.compare(a.name || a.modelId, b.name || b.modelId) ||
-    MODEL_OPTION_COLLATOR.compare(a.provider, b.provider) ||
-    MODEL_OPTION_COLLATOR.compare(a.modelId, b.modelId)
-  );
-}
-
 /** Local menu placement, dismissal and focus ownership for the composer controls. */
 function ComposerToolbarView({
   options,
@@ -113,30 +98,15 @@ function ComposerToolbarView({
   const controlsMenuRef = useRef<HTMLDivElement>(null);
   const thinkingButtonRef = useRef<HTMLButtonElement>(null);
   const toolButtonRef = useRef<HTMLButtonElement>(null);
-  // Build model options: prefer modelList (has provider info), fallback to modelNames
-  const modelOptions: ModelOption[] = (() => {
-    if (modelList && modelList.length > 0) {
-      return modelList.map((m) => ({ provider: m.provider, modelId: m.id, name: m.name })).sort(compareModelOptions);
-    }
-    return Object.entries(modelNames ?? {})
-      .map(([modelId, name]) => ({
-        provider: model?.provider ?? "unknown",
-        modelId,
-        name,
-      }))
-      .sort(compareModelOptions);
-  })();
 
-  // Group options by provider, preserving insertion order
-  const modelsByProvider: { provider: string; options: ModelOption[] }[] = [];
-  for (const opt of modelOptions) {
-    const group = modelsByProvider.find((g) => g.provider === opt.provider);
-    if (group) group.options.push(opt);
-    else modelsByProvider.push({ provider: opt.provider, options: [opt] });
-  }
-
+  const [modelQuery, setModelQuery] = useState("");
+  const modelOptions: ModelInfo[] = modelList?.length
+    ? modelList
+    : Object.entries(modelNames ?? {}).map(([id, name]) => ({ id, name, provider: model?.provider ?? "unknown" }));
+  const picker = useModelPicker(modelOptions, modelQuery);
+  const modelsByProvider = picker.groups;
   const displayModelName = model
-    ? (modelOptions.find((o) => o.modelId === model.modelId && o.provider === model.provider)?.name ?? model.modelId)
+    ? (modelOptions.find((o) => o.id === model.modelId && o.provider === model.provider)?.name ?? model.modelId)
     : null;
   const currentName = displayModelName;
 
@@ -341,6 +311,7 @@ function ComposerToolbarView({
             <button
               ref={modelButtonRef}
               onClick={() => {
+                setModelQuery("");
                 updateModelDropdownRect();
                 setModelDropdownOpen((v) => !v);
               }}
@@ -411,7 +382,10 @@ function ComposerToolbarView({
                   // viewport so long model names never push the panel off-screen.
                   const panelPos: React.CSSProperties = isMobile
                     ? { left: 8, right: 8, maxWidth: "calc(100vw - 16px)" }
-                    : { left: modelDropdownRect.left, width: "max-content", minWidth: modelDropdownRect.width };
+                    : {
+                        left: Math.max(8, Math.min(modelDropdownRect.left, window.innerWidth - 448)),
+                        width: "min(440px, calc(100vw - 16px))",
+                      };
                   return (
                     <div
                       ref={modelDropdownPanelRef}
@@ -430,6 +404,16 @@ function ComposerToolbarView({
                         overflowY: "auto",
                       }}
                     >
+                      <ModelPickerControls
+                        chat
+                        query={modelQuery}
+                        onQuery={setModelQuery}
+                        picker={picker}
+                        onClose={() => {
+                          setModelDropdownOpen(false);
+                          modelButtonRef.current?.focus();
+                        }}
+                      />
                       {onModelsRefresh && (
                         <div
                           style={{
@@ -479,9 +463,14 @@ function ComposerToolbarView({
                           ))}
                         </div>
                       )}
+                      {!modelsByProvider.length && (
+                        <div style={{ padding: 12, fontSize: scaledChatFont(12), color: "var(--text-muted)" }}>
+                          {t("modelNoMatchingModels", "No matching models.")}
+                        </div>
+                      )}
                       {modelsByProvider.map((group, gi) => (
                         <div key={group.provider}>
-                          {modelsByProvider.length > 1 && (
+                          {(modelsByProvider.length > 1 || modelQuery.trim()) && (
                             <div
                               style={{
                                 padding: "6px 12px 4px",
@@ -497,65 +486,76 @@ function ComposerToolbarView({
                             </div>
                           )}
                           {group.options.map((opt) => {
-                            const isActive = opt.modelId === model?.modelId && opt.provider === model?.provider;
-                            const imageInput = modelImageInputs?.[`${opt.provider}:${opt.modelId}`];
+                            const isActive = opt.id === model?.modelId && opt.provider === model?.provider;
+                            const imageInput = modelImageInputs?.[`${opt.provider}:${opt.id}`];
                             return (
-                              <button
-                                key={`${opt.provider}:${opt.modelId}`}
-                                onClick={() => {
-                                  setModelDropdownOpen(false);
-                                  if (!isActive || isAutoModelSelection) onModelChange?.(opt.provider, opt.modelId);
-                                }}
-                                style={{
-                                  display: "flex",
-                                  alignItems: "center",
-                                  gap: 8,
-                                  width: "100%",
-                                  padding: "7px 12px",
-                                  background: isActive ? "var(--bg-selected)" : "none",
-                                  border: "none",
-                                  color: isActive ? "var(--text)" : "var(--text-muted)",
-                                  cursor: "pointer",
-                                  fontSize: scaledChatFont(12),
-                                  textAlign: "left",
-                                  fontWeight: isActive ? 600 : 400,
-                                  whiteSpace: "nowrap",
-                                }}
-                                onMouseEnter={(e) => {
-                                  if (!isActive) e.currentTarget.style.background = "var(--bg-hover)";
-                                }}
-                                onMouseLeave={(e) => {
-                                  if (!isActive) e.currentTarget.style.background = "none";
-                                }}
+                              <div
+                                key={JSON.stringify([opt.provider, opt.id])}
+                                style={{ display: "flex", alignItems: "center", paddingRight: 6 }}
                               >
-                                {isActive ? (
-                                  <svg
-                                    width="10"
-                                    height="10"
-                                    viewBox="0 0 10 10"
-                                    fill="none"
-                                    stroke="var(--accent)"
-                                    strokeWidth="2"
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
-                                    style={{ flexShrink: 0 }}
-                                  >
-                                    <polyline points="1.5 5 4 7.5 8.5 2.5" />
-                                  </svg>
-                                ) : (
-                                  <span style={{ width: 10, flexShrink: 0 }} />
-                                )}
-                                {opt.name}
-                                {imageInput && (
-                                  <small style={{ color: "var(--text-muted)", marginLeft: "auto" }}>
-                                    {imageInput === "image"
-                                      ? t("modelSupportsImages", "Supports images")
-                                      : imageInput === "text"
-                                        ? t("modelTextOnly", "Text only")
-                                        : t("modelRoutedImages", "Depends on routed model")}
-                                  </small>
-                                )}
-                              </button>
+                                <button
+                                  type="button"
+                                  title={opt.provider + "/" + opt.id}
+                                  onClick={() => {
+                                    setModelDropdownOpen(false);
+                                    if (!isActive || isAutoModelSelection) onModelChange?.(opt.provider, opt.id);
+                                  }}
+                                  style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: 8,
+                                    flex: 1,
+                                    minWidth: 0,
+                                    padding: "7px 12px",
+                                    background: isActive ? "var(--bg-selected)" : "none",
+                                    border: "none",
+                                    color: isActive ? "var(--text)" : "var(--text-muted)",
+                                    cursor: "pointer",
+                                    fontSize: scaledChatFont(12),
+                                    textAlign: "left",
+                                    fontWeight: isActive ? 600 : 400,
+                                    whiteSpace: "nowrap",
+                                  }}
+                                  onMouseEnter={(e) => {
+                                    if (!isActive) e.currentTarget.style.background = "var(--bg-hover)";
+                                  }}
+                                  onMouseLeave={(e) => {
+                                    if (!isActive) e.currentTarget.style.background = "none";
+                                  }}
+                                >
+                                  {isActive ? (
+                                    <svg
+                                      width="10"
+                                      height="10"
+                                      viewBox="0 0 10 10"
+                                      fill="none"
+                                      stroke="var(--accent)"
+                                      strokeWidth="2"
+                                      strokeLinecap="round"
+                                      strokeLinejoin="round"
+                                      style={{ flexShrink: 0 }}
+                                    >
+                                      <polyline points="1.5 5 4 7.5 8.5 2.5" />
+                                    </svg>
+                                  ) : (
+                                    <span style={{ width: 10, flexShrink: 0 }} />
+                                  )}
+                                  <span style={{ minWidth: 0, whiteSpace: "normal", overflowWrap: "anywhere" }}>
+                                    {opt.name}
+                                    <ModelLabel label={opt.label} />
+                                  </span>
+                                  {imageInput && (
+                                    <small style={{ color: "var(--text-muted)", marginLeft: "auto" }}>
+                                      {imageInput === "image"
+                                        ? t("modelSupportsImages", "Supports images")
+                                        : imageInput === "text"
+                                          ? t("modelTextOnly", "Text only")
+                                          : t("modelRoutedImages", "Depends on routed model")}
+                                    </small>
+                                  )}
+                                </button>
+                                <FavoriteModelButton model={opt} favorites={picker.favorites} />
+                              </div>
                             );
                           })}
                         </div>

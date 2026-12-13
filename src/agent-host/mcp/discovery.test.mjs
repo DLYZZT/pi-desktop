@@ -68,7 +68,7 @@ test("SDK reachesTools metadata controls readiness for replacement callers witho
   );
   assert.deepEqual(
     neededMcpServers([one, two], "codemode", { code: "tools[name]({})" }, () => []),
-    [one, two],
+    [],
   );
   assert.deepEqual(
     neededMcpServers([one, two], "custom_caller", {}, () => {

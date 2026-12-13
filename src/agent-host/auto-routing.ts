@@ -6,6 +6,7 @@ import { THINKING_LEVELS } from "../shared/thinking-levels";
 import { getModelConfigRevision } from "./model-config-revision";
 import { readRoutingSettings } from "./model-settings-store";
 import { migrateRoutingSettings, readProviderRenames } from "./provider-renames";
+import { radiusSelectionError, retiredRadiusSelection, radiusReplacement } from "./radius-retirement";
 
 type UsageRecorder = (provider: string, model: string, usage: Usage) => void;
 
@@ -19,6 +20,8 @@ export async function routeDesktopModel(
 ): Promise<ModelRoute<DesktopRouteState>> {
   request.signal?.throwIfAborted();
   for (const ref of [config.fast, config.strong]) {
+    if (retiredRadiusSelection(ref, (p, id) => ctx.modelRegistry.find(p, id)))
+      throw radiusSelectionError(!!ctx.modelRegistry.find("radius", radiusReplacement), true);
     if (ref && !ctx.modelRegistry.find(ref.provider, ref.modelId))
       throw new Error(
         `MODEL_SELECTION_REQUIRED: Auto cannot restore ${ref.provider}/${ref.modelId}. Choose a model in Auto routing settings.`,

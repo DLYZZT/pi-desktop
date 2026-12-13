@@ -79,6 +79,10 @@ export function validatePiRuntimeAssets({ graph, readPackage, exists }) {
     if (manifest.name === "@earendil-works/pi-schema") required.add(`${root}/dist/formats/index.js`);
     if (manifest.name === "@earendil-works/pi-mcp") required.add(`${root}/dist/oauth/index.js`);
     if (manifest.name === "@earendil-works/pi-codemode") {
+      if (semver.gte(manifest.version, "1.10.0")) {
+        required.add(`${root}/dist/discovery.js`);
+        required.add(`${root}/dist/names.js`);
+      }
       required.add(`${root}/dist/runtime/worker.js`);
       const wasm = resolvePackage(root, "quickjs-wasi", exists);
       if (readPackage(`${wasm}/package.json`).version !== "3.6.2") throw new Error("QuickJS WASI version mismatch");

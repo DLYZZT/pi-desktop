@@ -92,6 +92,9 @@ export class McpConnection {
   private transport?: McpTransport;
   private auth?: ReturnType<McpOAuthStore["authProvider"]>;
   private readonly controller = new AbortController();
+  get signal(): AbortSignal {
+    return this.controller.signal;
+  }
   constructor(private readonly options: McpConnectionOptions) {
     validateMcpConfig(options.snapshot.name, options.config, options.snapshot.scope);
     this.config = structuredClone(options.config);

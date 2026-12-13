@@ -73,13 +73,6 @@ export async function probePiToolRuntime(runtime: ModelRuntime, connection?: Mcp
       })
     ).session;
     await session.bindExtensions({ mode: "rpc" });
-    const deadline = Date.now() + 10000;
-    while (mcp.snapshot(manager.getSessionId())[0]?.state !== "connected") {
-      const state = mcp.snapshot(manager.getSessionId())[0];
-      if (state?.state === "failed" || Date.now() > deadline)
-        throw new Error("Packaged MCP stdio startup failed: " + state?.error);
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
     const run = async (code: string) => {
       let count = 0;
       session!.agent.streamFunction = (model) => {
@@ -113,7 +106,7 @@ export async function probePiToolRuntime(runtime: ModelRuntime, connection?: Mcp
       await session!.prompt("Isolated packaged runtime validation", { source: "rpc" });
     };
     await run(
-      'const r = await tools.mcp__runtime__echo({text:"PACKAGED_MCP_ORIGINAL"}); text(r.structuredContent.original);',
+      '// @options: {"timeout_ms":10000}\nif (!(await api("mcp__runtime")).includes("mcp__runtime__echo")) throw Error("Missing MCP declaration"); const r = await tools.mcp__runtime__echo({text:"PACKAGED_MCP_ORIGINAL"}); text(r.structuredContent.original);',
     );
     const original = (await history.query({ includeContent: true })).records.find(
       (record) => record.toolName === "mcp__runtime__echo",

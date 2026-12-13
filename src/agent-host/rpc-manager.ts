@@ -4,6 +4,7 @@ import { needsTranscriptRefresh } from "./transcript-notices";
 import { applyLiveNoticeSettings } from "./transcript-settings";
 import { disposeSdkSession } from "./session-dispose";
 import { implicitSessionModel } from "./new-session-default";
+import { retiredRadiusSelection, radiusSelectionError, radiusAvailable } from "./radius-retirement";
 import { SessionResourceReload } from "./session-resource-reload";
 import { SessionModelConfig } from "./session-model-config";
 import { loadSessionToolSelection } from "./session-shell";
@@ -692,6 +693,8 @@ export class AgentSessionWrapper {
         }
         await this.inner.modelRuntime.refresh?.({ allowNetwork: false });
         const model = this.inner.modelRuntime.getModel(provider, modelId);
+        if (retiredRadiusSelection({ provider, modelId }, () => model))
+          throw radiusSelectionError(radiusAvailable(this.inner.modelRuntime.getAvailableSnapshot?.() ?? []));
         if (!model) throw new Error(`Model not found: ${provider}/${modelId}`);
         await this.inner.setModel(model);
         this.modelSelection.selected(model);

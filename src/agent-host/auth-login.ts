@@ -76,6 +76,11 @@ export function createAuthLoginService(
       authType: "oauth" | "api_key" = "oauth",
     ): Promise<{ started: boolean }> {
       if (closed) throw new RpcError({ code: "CLOSED", message: "Login service is closed" });
+      if (provider === "google-ai-ultra")
+        throw new RpcError({
+          code: "UNSUPPORTED",
+          message: "Google AI Ultra requires a separately approved Desktop OAuth client.",
+        });
       if (authType !== "oauth" && authType !== "api_key")
         throw new RpcError({ code: "BAD_REQUEST", message: "Invalid authentication type" });
       if (activeLogins.has(provider)) {

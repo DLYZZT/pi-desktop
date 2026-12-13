@@ -49,6 +49,7 @@ test(
     process.env.PI_CODING_AGENT_DIR = root;
     process.env.PI_DESKTOP_USER_DATA = path.join(root, "desktop");
     const gate = createDeferred(),
+      slow = createDeferred(),
       rawCalls = [];
     let reverse = false,
       session;
@@ -77,7 +78,7 @@ test(
         }
         let result;
         if (body.method === "initialize") {
-          await gate.promise;
+          await (request.url === "/slow" ? slow.promise : gate.promise);
           result = {
             protocolVersion: body.params.protocolVersion,
             capabilities: { tools: {} },
@@ -112,6 +113,7 @@ test(
     const mcp = initializeMcpService({ emit() {} });
     t.after(async () => {
       gate.resolve();
+      slow.resolve();
       session?.dispose();
       await mcp.shutdown();
       server.closeAllConnections();
@@ -132,6 +134,13 @@ test(
         exposure: "codemode",
       },
       "missing",
+    );
+    await mcp.config.upsert(
+      "global",
+      undefined,
+      "unrelated",
+      { url: `http://127.0.0.1:${server.address().port}/slow`, exposure: "deferred" },
+      (await mcp.config.snapshot("global")).revision,
     );
     const manager = SessionManager.create(root, path.join(root, "sessions")),
       id = manager.getSessionId();
@@ -168,7 +177,7 @@ test(
     let turn = 0,
       firstProviderAt = 0,
       script =
-        'text(ALL_TOOLS.filter(t => t.name.startsWith("mcp__dev_server__"))); text(await describeNamespace("mcp__dev_server"));';
+        'text(await api({query:"Read"})); text(await api("dev-server")); text(await describeNamespace("mcp__dev_server"));';
     session.agent.streamFunction = (model, context) => {
       contexts.push(context);
       if (!firstProviderAt) firstProviderAt = Date.now();
@@ -208,7 +217,8 @@ test(
       "a deferred MCP connection must not consume the 10-second direct startup wait",
     );
     const system = contexts[0].systemPrompt ?? getCurrentSystemPrompt(contexts[0].messages);
-    assert.match(system, /<mcp_servers>[\s\S]*SHORT_CONFIG_SUMMARY/);
+    assert.match(system, /<codemode>[\s\S]*mcp__dev_server.*connecting.*SHORT_CONFIG_SUMMARY/);
+    assert.equal(system.split("SHORT_CONFIG_SUMMARY").length, 2);
     assert.match(system, /UPGRADE_TOOLCHAIN_SUMMARY/);
     assert.doesNotMatch(system, /LONG_NAMESPACE_INSTRUCTIONS/);
     const discoveryResult = manager
@@ -216,6 +226,8 @@ test(
       .filter((entry) => entry.type === "message" && entry.message.role === "toolResult")
       .at(-1).message;
     assert.match(JSON.stringify(discoveryResult), /LONG_NAMESPACE_INSTRUCTIONS/);
+    assert.match(JSON.stringify(discoveryResult), /still connecting: [^\n]*mcp__unrelated/);
+    assert.match(JSON.stringify(discoveryResult), /mcp__dev_server__read_file_/);
     const tools = mcp.tools(id);
     const discoveryTools = contexts.at(-1).tools ?? getCurrentTools(contexts.at(-1).messages);
     assert.equal(
@@ -237,9 +249,20 @@ test(
       id,
       tools.map((tool) => tool.name),
     );
-    script = tools.map((tool) => `text(await tools.${tool.name}({text:"ORIGINAL_ARGS"}));`).join("\n");
+    script = tools
+      .map(
+        (tool, i) =>
+          `text(await tools[${JSON.stringify(i === 0 ? tool.name.toUpperCase() : tool.name)}]({text:"ORIGINAL_ARGS"}));`,
+      )
+      .join("\n");
     turn = 0;
     await session.prompt("Call both granted tools", { source: "rpc" });
+    assert.equal(mcp.getConnection(id, "unrelated").snapshot.state, "connecting");
+    const connected = contexts.at(-1);
+    assert.equal(
+      (connected.systemPrompt ?? getCurrentSystemPrompt(connected.messages)).split("SHORT_CONFIG_SUMMARY").length,
+      2,
+    );
     assert.deepEqual(
       rawCalls.sort(),
       ["read-file", "read_file"],

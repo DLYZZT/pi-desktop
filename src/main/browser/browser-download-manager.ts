@@ -5,7 +5,7 @@ import type { BrowserDownloadInfo, BrowserDownloadSettings, BrowserEvent } from 
 
 type ActiveDownload = {
   info: BrowserDownloadInfo;
-  item: DownloadItem;
+  item?: DownloadItem;
 };
 
 const MAX_RETAINED_DOWNLOADS = 100;
@@ -14,7 +14,6 @@ export interface BrowserDownloadManagerOptions {
   session: Session;
   getSettings: () => BrowserDownloadSettings;
   getTabForWebContents: (id: number) => { tabId: string; sessionId?: string } | undefined;
-  chooseSavePath: (filename: string) => Promise<string | null>;
   emit: (event: BrowserEvent) => void;
 }
 
@@ -36,8 +35,8 @@ export class BrowserDownloadManager {
     if (this.disposed) return;
     this.disposed = true;
     this.options.session.removeListener("will-download", this.handleDownload);
-    for (const active of this.downloads.values()) {
-      if (active.item.getState() === "progressing" || active.item.canResume()) active.item.cancel();
+    for (const { item } of this.downloads.values()) {
+      if (item && (item.getState() === "progressing" || item.canResume())) item.cancel();
     }
     this.downloads.clear();
   }
@@ -61,17 +60,23 @@ export class BrowserDownloadManager {
       receivedBytes: 0,
       totalBytes: Math.max(0, item.getTotalBytes()),
     };
-    this.downloads.set(id, { info, item });
+    const active: ActiveDownload = { info, item };
+    this.downloads.set(id, active);
     this.emit(info);
 
     item.on("updated", (_downloadEvent, state) => {
+      if (this.disposed || !active.item) return;
       info.state = state === "interrupted" ? "interrupted" : "progressing";
       info.receivedBytes = Math.max(0, item.getReceivedBytes());
       info.totalBytes = Math.max(0, item.getTotalBytes());
       this.emit(info);
     });
     item.once("done", (_downloadEvent, state) => {
+      // Electron destroys the native item after this callback. Retain only its public data.
+      delete active.item;
+      if (this.disposed) return;
       info.state = state;
+      if (state === "completed") info.savePath = item.getSavePath();
       info.receivedBytes = Math.max(0, item.getReceivedBytes());
       info.totalBytes = Math.max(0, item.getTotalBytes());
       this.emit(info);
@@ -87,22 +92,9 @@ export class BrowserDownloadManager {
       return;
     }
 
-    item.pause();
-    void this.options
-      .chooseSavePath(filename)
-      .then((savePath) => {
-        if (this.disposed || (item.getState() !== "progressing" && !item.canResume())) return;
-        if (!savePath) {
-          item.cancel();
-          return;
-        }
-        info.savePath = savePath;
-        info.state = "progressing";
-        item.setSavePath(savePath);
-        item.resume();
-        this.emit(info);
-      })
-      .catch(() => item.cancel());
+    // Both path APIs are valid only during will-download. Let Electron own the
+    // native Save dialog and cancellation, even if all bytes have already arrived.
+    item.setSaveDialogOptions({ defaultPath: filename });
   };
 
   private pruneCompleted(): void {

@@ -11,11 +11,13 @@ import {
   SettingsManager,
   createAgentSessionFromServices,
 } from "@earendil-works/pi-coding-agent";
-import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+import { createAssistantMessageEventStream, getCurrentSystemPrompt } from "@earendil-works/pi-ai";
 import { importTestBundle } from "#test-bundle";
 
 const {
   routeDesktopModel,
+  SessionPromptPolicy,
+  createDesktopPromptExtension,
   createDesktopAgentSessionServices,
   SessionModelSelection,
   buildSessionHistoryPage,
@@ -31,6 +33,7 @@ const {
     resolveDir: import.meta.dirname,
     contents: `
     export {routeDesktopModel} from './auto-routing.ts';
+    export {SessionPromptPolicy,createDesktopPromptExtension} from './session-prompt-policy.ts';
     export {createDesktopAgentSessionServices} from './desktop-session-services.ts';
     export {SessionModelSelection} from './session-model-selection.ts';
     export {buildSessionHistoryPage} from './session-history.ts';
@@ -231,7 +234,13 @@ test("a real SDK session restores Auto after physical replies, retains branch se
       agentDir: root,
       modelRuntime: runtime,
       settingsManager: SettingsManager.inMemory({ cacheWarming: "off", retry: { enabled: false } }),
-      resourceLoaderOptions: { noSkills: true, noContextFiles: true, noThemes: true, noPromptTemplates: true },
+      resourceLoaderOptions: {
+        noSkills: true,
+        noContextFiles: true,
+        noThemes: true,
+        noPromptTemplates: true,
+        extensionFactories: [createDesktopPromptExtension(new SessionPromptPolicy(false))],
+      },
     },
     { sessionManager: reopened },
   );
@@ -240,7 +249,7 @@ test("a real SDK session restores Auto after physical replies, retains branch se
   const { session, modelFallbackMessage } = await createAgentSessionFromServices({
     services,
     sessionManager: reopened,
-    tools: [],
+    tools: ["read"],
   });
   t.after(() => session.dispose());
   await session.bindExtensions({ mode: "rpc" });
@@ -255,7 +264,9 @@ test("a real SDK session restores Auto after physical replies, retains branch se
   });
   assert.deepEqual(page.selectedModel, { provider: "pi-desktop-router", modelId: "auto" });
   const requests = [];
-  session.agent.streamFunction = (actual) => {
+  const prompts = [];
+  session.agent.streamFunction = (actual, context) => {
+    prompts.push(context.systemPrompt ?? getCurrentSystemPrompt(context.messages));
     requests.push(actual);
     const stream = createAssistantMessageEventStream();
     globalThis.queueMicrotask(() => {
@@ -279,9 +290,15 @@ test("a real SDK session restores Auto after physical replies, retains branch se
   };
   await session.prompt("Second turn");
   assert.equal(requests[0].id, strong.modelId);
+  session.setThinkingLevel("low");
+  await session.prompt("Fast turn");
+  assert.equal(requests[1].id, fast.modelId);
+  for (const prompt of prompts) assert.match(prompt, /<model>[^<]*Auto[^<]*pi-desktop-router/);
   assert.equal(session.model.id, "auto");
   const stats = buildSessionStats(reopened.getEntries(), { sessionId: reopened.getSessionId() });
   assert.equal(stats.modelUsage.length, 2);
+  assert.equal(stats.cost, usage.cost.total * 3);
+  assert.deepEqual(new Set(stats.modelUsage.map((row) => row.model)), new Set([fast.modelId, strong.modelId]));
   assert.equal(
     stats.modelUsage.reduce((sum, row) => sum + row.cost, 0),
     stats.cost,

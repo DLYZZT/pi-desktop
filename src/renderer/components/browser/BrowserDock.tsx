@@ -12,7 +12,12 @@ import type {
 export function BrowserDock({ visible, ownerSessionId }: { visible: boolean; ownerSessionId: string | null }) {
   const { t } = useI18n();
   const [state, setState] = useState<BrowserRendererState | null>(null);
-  const [address, setAddress] = useState("");
+  const [draft, setDraft] = useState<{
+    owner: string | null;
+    tabId: string | undefined;
+    url: string | undefined;
+    value: string;
+  } | null>(null);
   const [profileId, setProfileId] = useState("temporary");
   const [error, setError] = useState("");
   const surfaceRef = useRef<HTMLDivElement>(null);
@@ -24,8 +29,6 @@ export function BrowserDock({ visible, ownerSessionId }: { visible: boolean; own
       const next = await window.piBridge.browserGetState();
       if (!stateRef.current) setProfileId(next.settings.settings.panel.defaultProfileId);
       setState(next);
-      const active = next.tabs.find((tab) => tab.id === next.activeTabId);
-      if (active) setAddress(active.url);
       setError("");
     } catch (cause) {
       setError(messageOf(cause));
@@ -48,18 +51,26 @@ export function BrowserDock({ visible, ownerSessionId }: { visible: boolean; own
     void refresh();
     return window.piBridge.onBrowserEvent((event) => {
       setState((current) => (current ? applyBrowserEvent(current, event) : current));
-      if (event.type === "active-tab-changed") {
-        const tab = stateRef.current?.tabs.find((candidate) => candidate.id === event.tabId);
-        if (tab) setAddress(tab.url);
-      } else if (event.type === "tab-updated" && event.tab.id === stateRef.current?.activeTabId) {
-        setAddress(event.tab.url);
+      if (event.type === "profiles-changed") {
+        setProfileId((current) =>
+          event.profiles.some((profile) => profile.id === current)
+            ? current
+            : event.profiles.some((profile) => profile.id === event.defaultProfileId)
+              ? event.defaultProfileId
+              : "temporary",
+        );
       }
     });
   }, [refresh]);
 
-  const activeTab = state?.tabs.find((tab) => tab.id === state.activeTabId) ?? null;
   const visibleTabs =
     state?.tabs.filter((tab) => tab.ownerSessionId === null || tab.ownerSessionId === ownerSessionId) ?? [];
+  const activeTab = visibleTabs.find((tab) => tab.id === state?.activeTabId) ?? null;
+  // An empty dock must not offer another session's URL for its first navigation.
+  const address =
+    draft && draft.owner === ownerSessionId && draft.tabId === activeTab?.id && draft.url === activeTab?.url
+      ? draft.value
+      : (activeTab?.url ?? "");
 
   useEffect(() => {
     if (!state || !visible || !state.activeTabId) return;
@@ -130,13 +141,15 @@ export function BrowserDock({ visible, ownerSessionId }: { visible: boolean; own
   }, [activeTab?.id, handleTabSyncError, visible]);
 
   const createTab = async () => {
+    const url = activeTab ? undefined : address.trim();
     try {
-      const tab = await window.piBridge.browserCreateUserTab({
+      await window.piBridge.browserCreateUserTab({
         profileId,
         ownerSessionId,
         activate: true,
+        ...(url ? { url } : {}),
       });
-      setAddress(tab.url);
+      setDraft((current) => (current === draft ? null : current));
       await refresh();
     } catch (cause) {
       setError(messageOf(cause));
@@ -144,9 +157,13 @@ export function BrowserDock({ visible, ownerSessionId }: { visible: boolean; own
   };
 
   const navigate = async () => {
-    if (!activeTab) return;
+    const url = address.trim();
+    if (!url) return;
+    if (!activeTab) return createTab();
     try {
-      await window.piBridge.browserNavigateUser(activeTab.id, address);
+      await window.piBridge.browserNavigateUser(activeTab.id, url);
+      setDraft((current) => (current === draft ? null : current));
+      setError("");
     } catch (cause) {
       setError(messageOf(cause));
     }
@@ -289,7 +306,9 @@ export function BrowserDock({ visible, ownerSessionId }: { visible: boolean; own
           <input
             aria-label={t("browserAddress", "Browser address")}
             value={address}
-            onChange={(event) => setAddress(event.target.value)}
+            onChange={(event) =>
+              setDraft({ owner: ownerSessionId, tabId: activeTab?.id, url: activeTab?.url, value: event.target.value })
+            }
             placeholder="https://example.com"
             style={{
               width: "100%",
@@ -515,6 +534,7 @@ function downloadStateLabel(t: Translate, state: BrowserDownloadInfo["state"]): 
 }
 
 function applyBrowserEvent(state: BrowserRendererState, event: BrowserEvent): BrowserRendererState {
+  if (event.type === "profiles-changed") return { ...state, profiles: event.profiles };
   if (event.type === "tab-created") return { ...state, tabs: [...state.tabs, event.tab] };
   if (event.type === "tab-updated")
     return { ...state, tabs: state.tabs.map((tab) => (tab.id === event.tab.id ? event.tab : tab)) };

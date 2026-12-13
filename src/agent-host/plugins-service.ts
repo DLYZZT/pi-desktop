@@ -2,8 +2,9 @@
  * Plugin package management for the desktop Agent Host.
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "fs";
-import { dirname, join, relative } from "path";
+import { dirname, join, relative, resolve } from "path";
 import {
+  CONFIG_DIR_NAME,
   DefaultPackageManager,
   getAgentDir,
   SettingsManager,
@@ -332,24 +333,54 @@ export async function applyPluginActionInProcess(
     settingsManager,
   });
   const source = body.source?.trim();
-  const local = (body.scope === "project" ? "project" : "global") === "project";
+  const scope = body.scope === "project" ? "project" : "global";
+  const local = scope === "project";
+
+  // Pi stores local paths relative to the settings file, but interprets action
+  // arguments relative to cwd. Resolve only existing entries, never new installs.
+  let target = source;
+  if (source && (body.action === "update" || body.action === "remove")) {
+    const { needsNpm, needsGit } = classifyPluginSource(source);
+    if (!needsNpm && !needsGit) {
+      const installed = packageManager.getInstalledPath(source, local ? "project" : "user");
+      // A missing directory must still be removable. Pi expands ~ and file URLs itself.
+      const base = local ? join(body.cwd, CONFIG_DIR_NAME) : getAgentDir();
+      target = installed ?? (/^(?:~(?:[\\/]|$)|file:\/\/)/u.test(source) ? source : resolve(base, source));
+    }
+  }
 
   if (body.action === "install") {
     if (!source) throw new RpcError({ code: "BAD_REQUEST", message: "source required" });
     await packageManager.installAndPersist(source, { local });
+    await settingsManager.flush();
   } else if (body.action === "remove") {
-    if (!source) throw new RpcError({ code: "BAD_REQUEST", message: "source required" });
-    await packageManager.removeAndPersist(source, { local });
-    clearDisabledBackup(source, body.scope === "project" ? "project" : "global");
+    if (!source || !target) throw new RpcError({ code: "BAD_REQUEST", message: "source required" });
+    if (!(await packageManager.removeAndPersist(target, { local })))
+      throw new RpcError({
+        code: "CONFLICT",
+        message: "Plugin was not removed. Reload the plugin list and try again.",
+      });
+    await settingsManager.flush();
+    const snapshot = await readPlugins(body.cwd, npmCommand);
+    if (
+      settingsManager.drainErrors().length ||
+      snapshot.packages.some((pkg) => pkg.scope === scope && pkg.source === source)
+    )
+      throw new RpcError({
+        code: "CONFLICT",
+        message: "Plugin removal could not be verified. Reload the plugin list.",
+      });
+    clearDisabledBackup(source, scope);
+    return snapshot;
   } else if (body.action === "update") {
-    await packageManager.update(source);
+    await packageManager.update(target);
   } else if (body.action === "disable") {
     if (!source) throw new RpcError({ code: "BAD_REQUEST", message: "source required" });
-    setPackageDisabled(settingsManager, source, body.scope === "project" ? "project" : "global", true);
+    setPackageDisabled(settingsManager, source, scope, true);
     await settingsManager.flush();
   } else if (body.action === "enable") {
     if (!source) throw new RpcError({ code: "BAD_REQUEST", message: "source required" });
-    setPackageDisabled(settingsManager, source, body.scope === "project" ? "project" : "global", false);
+    setPackageDisabled(settingsManager, source, scope, false);
     await settingsManager.flush();
   } else {
     throw new RpcError({ code: "BAD_REQUEST", message: `Unsupported action: ${body.action}` });

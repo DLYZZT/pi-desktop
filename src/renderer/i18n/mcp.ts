@@ -1,4 +1,7 @@
 export const enUS: Record<string, string> = {
+  mcpSchemaFallback:
+    "{tool} has a parameter name that model APIs reject. Only Codemode can call it. Your direct setting and permissions are unchanged.",
+  mcpCodemodeUnavailable: "Codemode is disabled in this session.",
   mcpDescription: "Server summary",
   mcpProjectOverride: "Project override",
   mcpInheritedGlobal: "Inherited from Global",
@@ -112,6 +115,8 @@ export const enUS: Record<string, string> = {
   mcpWorkingDirectory: "Working directory",
 };
 export const zhCN: Record<string, string> = {
+  mcpSchemaFallback: "{tool} 含模型接口不支持的参数名，现仅能通过 Codemode 调用。原有 direct 配置和权限不变。",
+  mcpCodemodeUnavailable: "当前会话未启用 Codemode。",
   mcpDescription: "服务器摘要",
   mcpProjectOverride: "项目覆盖",
   mcpInheritedGlobal: "继承自全局",
@@ -220,6 +225,8 @@ export const zhCN: Record<string, string> = {
   mcpWorkingDirectory: "工作目录",
 };
 export const zhTW: Record<string, string> = {
+  mcpSchemaFallback: "{tool} 含模型介面不支援的參數名稱，現僅能透過 Codemode 呼叫。原有 direct 設定和權限不變。",
+  mcpCodemodeUnavailable: "目前會話未啟用 Codemode。",
   mcpDescription: "伺服器摘要",
   mcpProjectOverride: "專案覆寫",
   mcpInheritedGlobal: "繼承自全域",

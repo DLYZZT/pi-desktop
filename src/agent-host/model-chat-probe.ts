@@ -1,5 +1,6 @@
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { TestResult } from "../contract/types";
+import { retiredRadius } from "./radius-retirement";
 
 /** Sends one tiny uncached request to verify a chat model's credentials and endpoint. */
 export async function probeChatModel(
@@ -7,6 +8,7 @@ export async function probeChatModel(
   model: Parameters<ModelRuntime["completeSimple"]>[0],
   timeoutMs: number,
 ): Promise<TestResult> {
+  if (retiredRadius(model)) return { ok: false, error: "radius/balanced has retired. Choose another model." };
   const signal = AbortSignal.timeout(timeoutMs);
   let status: number | undefined;
   const startedAt = Date.now();

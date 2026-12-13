@@ -15,6 +15,7 @@ export interface ContextUsage {
 }
 
 export interface ModelLike {
+  baseUrl?: string;
   id: string;
   provider: string;
   api?: string;

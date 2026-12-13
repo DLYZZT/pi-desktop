@@ -76,6 +76,10 @@ export interface McpToolView {
   inputSchema: Record<string, unknown>;
   annotations?: Record<string, unknown>;
   exposure: McpExposure;
+  /** Effective exposure is codemode when the configured direct schema cannot be declared. */
+  configuredExposure?: "direct";
+  exposureReason?: "invalid-parameter-name";
+  codemodeDisabled?: boolean;
   active: boolean;
   callable: boolean;
   executionAllowed: boolean;

@@ -51,7 +51,7 @@ export function createAuthHandlers(authLogin: Pick<ReturnType<typeof createAuthL
       const result = await Promise.all(
         modelRuntime
           .getProviders()
-          .filter((p) => p.auth.oauth)
+          .filter((p) => p.auth.oauth && p.id !== "google-ai-ultra")
           .map(async (p) => {
             const credential = await getCredentialMutations().snapshot(p.id);
             return {

@@ -708,6 +708,7 @@ export interface BrowserRestoreTabRecord {
 }
 
 export type BrowserEvent =
+  | { type: "profiles-changed"; profiles: BrowserProfileInfo[]; defaultProfileId: string }
   | { type: "tab-created"; tab: BrowserTabInfo }
   | { type: "tab-updated"; tab: BrowserTabInfo }
   | { type: "tab-closed"; tabId: string }

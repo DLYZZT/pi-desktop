@@ -1,3 +1,4 @@
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { McpConnection } from "./connection";
 import type { McpServerConfig } from "../../contract/mcp";
 import { canonicalMcpExposure } from "../../shared/mcp-exposure";
@@ -8,6 +9,64 @@ export function mcpExposures(config: McpServerConfig): Set<string> {
     [config.exposure ?? "codemode", ...Object.values(config.toolExposure ?? {})].map(canonicalMcpExposure),
   );
 }
+function summary(config: McpServerConfig) {
+  return config.description
+    ?.replace(/[\r\n\t]+/gu, " ")
+    .slice(0, 250)
+    .replace(/[<>&]/gu, (ch) => ({ "<": "\\u003c", ">": "\\u003e", "&": "\\u0026" })[ch]!);
+}
+
+export function serverNamespace(connection: McpConnection) {
+  const { name } = connection.snapshot;
+  return { name: mcpNamespace(name), aliases: [name], description: summary(connection.config) };
+}
+
+/** Register synchronously, before a script can take its snapshot of pending namespaces. */
+export function startMcpConnection(
+  pi: ExtensionAPI,
+  connection: McpConnection,
+  installed: () => Promise<void> | undefined,
+) {
+  const attempt = connection.start();
+  const exposures = mcpExposures(connection.config);
+  if (connection.config.enabled === false || !(exposures.has("codemode") || exposures.has("deferred"))) {
+    void attempt.catch(() => undefined);
+    return;
+  }
+  const ready = new Promise<void>((resolve, reject) => {
+    const closed = () => reject(new Error("MCP connection closed"));
+    connection.signal.addEventListener("abort", closed, { once: true });
+    const fail = () =>
+      reject(new Error(connection.snapshot.state === "needs-auth" ? "MCP sign-in required" : "MCP connection failed"));
+    void attempt
+      .then(installed)
+      .then(() => {
+        if (connection.snapshot.state === "connected") resolve();
+        else fail();
+      }, fail)
+      .finally(() => connection.signal.removeEventListener("abort", closed));
+  });
+  pi.registerPendingNamespace(serverNamespace(connection), ready);
+}
+
+export function catalogFailures(connections: readonly McpConnection[], name: string, input: unknown) {
+  const code = (input as { code?: unknown } | null)?.code;
+  if (
+    name !== "codemode" ||
+    typeof code !== "string" ||
+    !/\b(api|searchTools|describeNamespace|describeTool|ALL_TOOLS)\b/u.test(code)
+  )
+    return [];
+  return connections.filter(({ config, snapshot }) => {
+    const exposures = mcpExposures(config);
+    return (
+      config.enabled !== false &&
+      (exposures.has("codemode") || exposures.has("deferred")) &&
+      ["failed", "needs-auth", "disconnected"].includes(snapshot.state)
+    );
+  });
+}
+
 export function neededMcpServers(
   connections: readonly McpConnection[],
   toolName: string,
@@ -20,8 +79,7 @@ export function neededMcpServers(
     return enabled.filter(
       (connection) => typeof params.server !== "string" || params.server === connection.snapshot.name,
     );
-  // Preserve conservative discovery for computed calls, including older extension implementations.
-  if (toolName === "codemode" && typeof params.code === "string" && /\btools\s*\[/u.test(params.code)) return enabled;
+  // The SDK handles computed calls too. Keep the text fallback only for legacy replacement tools.
   if (reachesTools) {
     let reach: "all" | readonly string[];
     try {
@@ -31,15 +89,13 @@ export function neededMcpServers(
     }
     return reach === "all"
       ? enabled
-      : enabled.filter((connection) =>
-          reach.some((word) => word.includes(mcpNamespace(connection.snapshot.name).slice(0, 55))),
-        );
+      : enabled.filter((connection) => reach.some((word) => word.includes(mcpNamespace(connection.snapshot.name))));
   }
   if (toolName === "tool_search") return enabled;
   if (toolName !== "codemode" || typeof params.code !== "string") return [];
   const code = params.code;
-  if (/\b(searchTools|describeNamespace|describeTool|ALL_TOOLS)\b|\btools\s*\[/u.test(code)) return enabled;
-  return enabled.filter((connection) => code.includes(mcpNamespace(connection.snapshot.name).slice(0, 55)));
+  if (/\b(api|searchTools|describeNamespace|describeTool|ALL_TOOLS)\b|\btools\s*\[/u.test(code)) return enabled;
+  return enabled.filter((connection) => code.includes(mcpNamespace(connection.snapshot.name)));
 }
 
 /** Abortable and bounded, including transports whose initialization ignores the caller's signal. */
@@ -88,26 +144,21 @@ export function mcpAvailabilityNotice(connections: readonly McpConnection[]): st
 export function mcpServersSection(
   connections: readonly McpConnection[],
   callers: ReadonlySet<string>,
+  listed: ReadonlySet<string> = new Set(),
 ): string | undefined {
   const lines: string[] = [
     "MCP server metadata. Discover tools before calling them; discovery never grants execution permission.",
   ];
   for (const connection of [...connections].sort((a, b) => a.snapshot.name.localeCompare(b.snapshot.name))) {
-    if (connection.config.enabled === false) continue;
+    if (connection.config.enabled === false || listed.has(mcpNamespace(connection.snapshot.name))) continue;
     const exposures = mcpExposures(connection.config);
     const modes: string[] = [];
     if (exposures.has("codemode") && callers.has("codemode")) modes.push("codemode");
     if (exposures.has("deferred") && callers.has("tool_search")) modes.push("tool_search");
     if (exposures.has("direct") && connection.snapshot.state !== "connected") modes.push("direct tools pending");
     if (!modes.length) continue;
-    const summary = connection.config.description?.replace(/[\r\n\t]+/gu, " ").slice(0, 250);
-    const quoted = summary
-      ? " " +
-        JSON.stringify(summary).replace(
-          /[<>&]/gu,
-          (char) => ({ "<": "\\u003c", ">": "\\u003e", "&": "\\u0026" })[char]!,
-        )
-      : "";
+    const description = summary(connection.config);
+    const quoted = description ? " " + JSON.stringify(description) : "";
     const line = `- ${mcpNamespace(connection.snapshot.name)} (${modes.join(", ")}; ${connection.snapshot.state})${quoted}`;
     if ([...lines, line].join("\n").length > 3900) {
       lines.push("Additional configured servers can be discovered with searchTools().");

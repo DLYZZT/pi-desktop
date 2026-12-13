@@ -1,4 +1,7 @@
 import { implicitSessionModel } from "../new-session-default";
+import path from "node:path";
+import { radiusDefaultVersion, replaceRadiusDefault } from "../model-settings-store";
+import { retiredRadius, retiredRadiusSelection, radiusAvailable } from "../radius-retirement";
 import { assertSessionWorkingDirectory } from "../directory-validation";
 import { getAgentDir, type ModelRuntime, type SettingsManager } from "@earendil-works/pi-coding-agent";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
@@ -31,13 +34,22 @@ function filterByExactEnabledModels<T extends { id: string; provider: string }>(
   return visible.length > 0 ? visible : available;
 }
 
-function projectModelPreferences<T extends { id: string; name: string; provider: string }>(
+function projectModel(model: ModelInfo & { api?: string }): ModelInfo {
+  return {
+    id: model.id,
+    name: model.name,
+    provider: model.provider,
+    ...(model.api === "pi-virtual" ? { virtual: true } : {}),
+    ...(model.label ? { label: model.label } : {}),
+    ...(typeof model.rank === "number" && Number.isFinite(model.rank) ? { rank: model.rank } : {}),
+  };
+}
+
+function projectModelPreferences<T extends ModelInfo>(
   available: readonly T[],
   enabledModels: string[] | undefined,
 ): ModelPreferencesResult {
-  const models: ModelInfo[] = available
-    .map((model) => ({ id: model.id, name: model.name, provider: model.provider }))
-    .sort((a, b) => a.name.localeCompare(b.name) || a.provider.localeCompare(b.provider) || a.id.localeCompare(b.id));
+  const models = available.map(projectModel);
   const normalized = [...new Set((enabledModels ?? []).map(stripThinkingSuffix).filter(Boolean))];
   return { models, enabledModels: normalized.length > 0 ? normalized : null };
 }
@@ -119,7 +131,7 @@ async function resolveAvailableModels(
   );
   signal?.throwIfAborted();
   return {
-    models: results.flatMap((result) => result.models),
+    models: results.flatMap((result) => result.models).filter((m) => !retiredRadius(m)),
     warnings: results.flatMap((result) => (result.warning ? [result.warning] : [])),
   };
 }
@@ -133,17 +145,10 @@ export async function projectModelsList(
   const availability = options.cachedOnly
     ? { models: [...modelRuntime.getAvailableSnapshot()], warnings: [] }
     : await resolveAvailableModels(modelRuntime, options.signal);
-  const available = availability.models;
+  const available = availability.models.filter((m) => !retiredRadius(m));
   const enabledModels = settings.getEnabledModels();
   const visible = filterByExactEnabledModels(available, enabledModels);
-  const models = visible
-    .map((model) => ({
-      id: model.id,
-      name: model.name,
-      provider: model.provider,
-      ...(model.api === "pi-virtual" ? { virtual: true } : {}),
-    }))
-    .sort((a, b) => a.name.localeCompare(b.name) || a.provider.localeCompare(b.provider));
+  const models = visible.map(projectModel);
 
   let defaultModel: { provider: string; modelId: string } | null = null;
   const provider = settings.getDefaultProvider();
@@ -155,6 +160,7 @@ export async function projectModelsList(
     if (model) defaultModel = { provider: model.provider, modelId: model.id };
   }
 
+  const retiredDefault = retiredRadiusSelection(defaultModel ?? undefined, (p, id) => modelRuntime.getModel(p, id));
   const nameMap: Record<string, string> = {};
   const thinkingLevels: Record<string, string[]> = {};
   const thinkingLevelMaps: Record<string, Record<string, string | null>> = {};
@@ -183,6 +189,7 @@ export async function projectModelsList(
       }),
     ),
     defaultModel,
+    ...(retiredDefault ? { retiredRadiusDefault: true, radiusReplacementAvailable: radiusAvailable(visible) } : {}),
     thinkingLevels,
     thinkingLevelMaps,
     nameMap,
@@ -199,6 +206,33 @@ type ModelCatalogHandlers = {
   getPreferences: NonNullable<ApiHandler["models.preferences.get"]>;
   setPreferences: NonNullable<ApiHandler["models.preferences.set"]>;
 };
+
+function retiredDefault(services: Awaited<ReturnType<typeof createAgentSessionServices>>, cwd: string) {
+  const { settingsManager: settings, modelRuntime } = services;
+  if (
+    settings.getDefaultProvider() !== "radius" ||
+    settings.getDefaultModel() !== "balanced" ||
+    !retiredRadiusSelection({ provider: "radius", modelId: "balanced" }, (p, id) => modelRuntime.getModel(p, id))
+  )
+    return;
+  const project = settings.getProjectSettings();
+  const local = project.defaultProvider !== undefined || project.defaultModel !== undefined;
+  if (local && !settings.isProjectTrusted()) return;
+  const scope = local ? ("project" as const) : ("global" as const);
+  const directory = local ? path.join(cwd, ".pi") : services.agentDir;
+  return { directory, scope, version: radiusDefaultVersion(directory) };
+}
+
+function preferences(
+  services: Awaited<ReturnType<typeof createAgentSessionServices>>,
+  cwd: string,
+  available: AvailableModel[],
+) {
+  const result = projectModelPreferences(available, services.settingsManager.getEnabledModels());
+  const retired = retiredDefault(services, cwd);
+  if (retired) result.retiredRadiusDefault = { scope: retired.scope, version: retired.version };
+  return result;
+}
 
 export const modelCatalogHandlers = {
   list: async (params) => {
@@ -241,19 +275,36 @@ export const modelCatalogHandlers = {
     const cwd = resolveModelsCwd(params as { cwd?: string } | void);
     const services = await createAgentSessionServices({ cwd, agentDir: getAgentDir() });
     const { models: available } = await resolveAvailableModels(services.modelRuntime);
-    return projectModelPreferences(available, services.settingsManager.getEnabledModels());
+    return preferences(services, cwd, available);
   },
 
   setPreferences: async (params) => {
-    const body = params as { cwd?: string; enabledModels?: unknown };
-    const cwd = resolveModelsCwd(body);
-    const enabledModels = normalizeEnabledModelsInput(body.enabledModels);
+    const cwd = resolveModelsCwd(params);
     const services = await createAgentSessionServices({ cwd, agentDir: getAgentDir() });
     const { models: available } = await resolveAvailableModels(services.modelRuntime);
+    if ("replaceRetiredDefault" in params) {
+      const change = params.replaceRetiredDefault;
+      const retired = retiredDefault(services, cwd);
+      if (!retired || !change || change.scope !== retired.scope || change.expectedVersion !== retired.version)
+        throw new RpcError({
+          code: "CONFLICT",
+          message: "Default model settings changed. Reload before choosing a replacement.",
+        });
+      if (
+        "enabledModels" in params ||
+        !available.some((m) => m.provider === change.provider && m.id === change.modelId && m.api !== "pi-virtual")
+      )
+        throw new RpcError({ code: "BAD_REQUEST", message: "Choose an available model to replace radius/balanced." });
+      await replaceRadiusDefault(retired.directory, retired.version, change.provider, change.modelId);
+      await services.settingsManager.reload();
+      return preferences(services, cwd, available);
+    }
+    const enabledModels = normalizeEnabledModelsInput(params.enabledModels);
     if (enabledModels && !hasMatchingEnabledModel(available, enabledModels)) {
       throw new RpcError({ code: "BAD_REQUEST", message: "At least one available model must remain enabled" });
     }
     services.settingsManager.setEnabledModels(enabledModels);
-    return projectModelPreferences(available, enabledModels);
+    await services.settingsManager.flush();
+    return preferences(services, cwd, available);
   },
 } satisfies ModelCatalogHandlers;

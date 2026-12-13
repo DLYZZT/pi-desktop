@@ -1,7 +1,21 @@
 import { useState } from "react";
-import type { McpPanelSnapshot } from "@contract/mcp";
+import type { McpPanelSnapshot, McpToolView } from "@contract/mcp";
 import { call } from "@/lib/api-client";
 import { useI18n } from "@/i18n";
+
+export function McpExposureNotice({ tool }: { tool: McpToolView }) {
+  const { t } = useI18n();
+  if (tool.exposureReason !== "invalid-parameter-name") return null;
+  return (
+    <p role="status" style={{ fontSize: 12, lineHeight: 1.5, gridColumn: "1 / -1", margin: 0 }}>
+      {t(
+        "mcpSchemaFallback",
+        "{tool} has a parameter name that model APIs reject. Only Codemode can call it. Your direct setting and permissions are unchanged.",
+      ).replace("{tool}", tool.originalName)}
+      {tool.codemodeDisabled && " " + t("mcpCodemodeUnavailable", "Codemode is disabled in this session.")}
+    </p>
+  );
+}
 
 export function McpToolsPanel({
   sessionId,
@@ -96,6 +110,7 @@ export function McpToolsPanel({
                   {tool.exposure} · {tool.active ? t("mcpDeclared", "Declared") : t("mcpNotDeclared", "Not declared")} ·{" "}
                   {tool.callable ? t("mcpCallable", "Available for lookup") : t("mcpNotCallable", "Unavailable")}
                 </span>
+                <McpExposureNotice tool={tool} />
                 <details>
                   <summary>{t("mcpToolDetails", "Tool schema and hints")}</summary>
                   <p>{tool.description}</p>

@@ -41,6 +41,8 @@ export class DesktopModelCredentials implements CredentialStore {
   }
   async read(provider: string, options?: AuthOperationOptions): Promise<Credential | undefined> {
     options?.signal?.throwIfAborted();
+    // Pi's Ultra OAuth client is approved for the CLI only. Never refresh its shared token.
+    if (provider === "google-ai-ultra") return undefined;
     const data = await this.load();
     options?.signal?.throwIfAborted();
     const credential = structuredClone(data[provider] as Credential | undefined);
@@ -53,6 +55,7 @@ export class DesktopModelCredentials implements CredentialStore {
     const data = await this.load();
     options?.signal?.throwIfAborted();
     return Object.entries(data).flatMap(([providerId, value]) => {
+      if (providerId === "google-ai-ultra") return [];
       const credential = value as Credential | undefined;
       return credential?.type === "api_key" || credential?.type === "oauth"
         ? [{ providerId, type: credential.type }]
@@ -65,6 +68,7 @@ export class DesktopModelCredentials implements CredentialStore {
     options?: AuthOperationOptions,
   ): Promise<Credential | undefined> {
     this.closing.signal.throwIfAborted();
+    if (provider === "google-ai-ultra") throw new Error("Google AI Ultra credentials are managed by the CLI");
     const controller = new AbortController();
     const cancelCaller = () => controller.abort(options?.signal?.reason),
       cancelShutdown = () => controller.abort(this.closing.signal.reason);
@@ -88,6 +92,7 @@ export class DesktopModelCredentials implements CredentialStore {
     return this.track(work);
   }
   async delete(provider: string, options?: AuthOperationOptions): Promise<void> {
+    if (provider === "google-ai-ultra") throw new Error("Google AI Ultra credentials are managed by the CLI");
     this.closing.signal.throwIfAborted();
     const signal = options?.signal ? AbortSignal.any([options.signal, this.closing.signal]) : this.closing.signal;
     return this.track(

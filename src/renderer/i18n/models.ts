@@ -1,5 +1,20 @@
 // Translation entries owned by the models domain.
 export const enUS: Record<string, string> = {
+  radiusDefaultRetired:
+    "Radius retired balanced. Choose a new default for future chats. Existing conversations are preserved.",
+  radiusProjectDefault: "Project default model",
+  radiusGlobalDefault: "Global default model",
+  radiusSaveDefault: "Save default",
+  radiusSaveConflict: "Could not save. Reload the models and check the current default.",
+  modelOrder: "Sort models",
+  modelRecommendedOrder: "Recommended",
+  modelNameOrder: "By name",
+  modelFavorite: "Add {model} to favorites",
+  modelUnfavorite: "Remove {model} from favorites",
+  radiusChooseReplacement: "Radius retired balanced. Choose a model before sending. We recommend deepseek-v4.1-flash.",
+  radiusChooseModel: "Radius retired balanced. Choose an available model before sending.",
+  radiusRoutingRetired: "Radius retired balanced. Select a replacement for each affected route and save.",
+  radiusRecommend: "We recommend deepseek-v4.1-flash.",
   modelStoredKeyUnresolved: "Saved credential could not be resolved",
   modelProviderNameRequired: "Provider name cannot be empty.",
   modelProviderNameReserved: "Provider name “{name}” is reserved.",
@@ -182,6 +197,20 @@ export const enUS: Record<string, string> = {
 };
 
 export const zhCN: Record<string, string> = {
+  radiusDefaultRetired: "Radius 已停用 balanced。请选择新会话的默认模型，已有会话保持不变。",
+  radiusProjectDefault: "项目默认模型",
+  radiusGlobalDefault: "全局默认模型",
+  radiusSaveDefault: "保存默认模型",
+  radiusSaveConflict: "保存失败，请重新加载并检查当前默认模型。",
+  modelOrder: "模型排序",
+  modelRecommendedOrder: "推荐排序",
+  modelNameOrder: "按名称",
+  modelFavorite: "收藏 {model}",
+  modelUnfavorite: "取消收藏 {model}",
+  radiusChooseReplacement: "Radius 已停用 balanced。请重新选择模型后再发送，推荐 deepseek-v4.1-flash。",
+  radiusChooseModel: "Radius 已停用 balanced。请重新选择可用模型后再发送。",
+  radiusRoutingRetired: "Radius 已停用 balanced。请为使用它的路由重新选择模型并保存。",
+  radiusRecommend: "推荐 deepseek-v4.1-flash。",
   modelStoredKeyUnresolved: "已保存的凭据无法解析",
   modelProviderNameRequired: "服务商名称不能为空。",
   modelProviderNameReserved: "“{name}”是保留名称，请换一个名称。",
@@ -353,6 +382,20 @@ export const zhCN: Record<string, string> = {
 };
 
 export const zhTW: Record<string, string> = {
+  radiusDefaultRetired: "Radius 已停用 balanced。請選擇新會話的預設模型，既有會話保持不變。",
+  radiusProjectDefault: "專案預設模型",
+  radiusGlobalDefault: "全域預設模型",
+  radiusSaveDefault: "儲存預設模型",
+  radiusSaveConflict: "儲存失敗，請重新載入並檢查目前的預設模型。",
+  modelOrder: "模型排序",
+  modelRecommendedOrder: "推薦排序",
+  modelNameOrder: "依名稱",
+  modelFavorite: "收藏 {model}",
+  modelUnfavorite: "取消收藏 {model}",
+  radiusChooseReplacement: "Radius 已停用 balanced。請重新選擇模型後再傳送，推薦 deepseek-v4.1-flash。",
+  radiusChooseModel: "Radius 已停用 balanced。請重新選擇可用模型後再傳送。",
+  radiusRoutingRetired: "Radius 已停用 balanced。請為使用它的路由重新選擇模型並儲存。",
+  radiusRecommend: "推薦 deepseek-v4.1-flash。",
   modelStoredKeyUnresolved: "無法解析已儲存的憑證",
   modelProviderNameRequired: "服務商名稱不能為空。",
   modelProviderNameReserved: "「{name}」是保留名稱，請換一個名稱。",

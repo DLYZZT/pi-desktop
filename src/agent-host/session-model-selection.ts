@@ -6,6 +6,7 @@ import type { createDesktopAgentSessionServices } from "./desktop-session-servic
 import { LEGACY_AZURE_PROVIDER } from "./azure-upgrade";
 import { getBranchModelSelection } from "./branch-model-selection";
 import { readProviderRenames, renamedSessionProvider } from "./provider-renames";
+import { radiusSelectionError, retiredRadiusSelection, retiredRadius, radiusAvailable } from "./radius-retirement";
 
 type Services = Awaited<ReturnType<typeof createDesktopAgentSessionServices>>;
 
@@ -114,17 +115,21 @@ export class SessionModelSelection {
         actual: inner.model ? { provider: inner.model.provider, modelId: inner.model.id } : undefined,
       };
     const model = inner.model;
-    if (this.trackBranch) {
-      const saved = getBranchModelSelection(inner.sessionManager.getBranch(), (provider, id) =>
-        inner.modelRuntime.getModel(provider, id),
-      );
-      if (
-        saved?.provider === LEGACY_AZURE_PROVIDER &&
-        model?.provider !== LEGACY_AZURE_PROVIDER &&
-        !(model?.provider === "azure" && model.id === saved.modelId)
-      )
-        this.notice = { requiresChoice: true, reason: "azure-review", requested: saved };
-    }
+    const find = (provider: string, id: string) => inner.modelRuntime.getModel(provider, id);
+    const saved = this.trackBranch ? getBranchModelSelection(inner.sessionManager.getBranch(), find) : undefined;
+    if (retiredRadius(model) || retiredRadiusSelection(this.requested, find) || retiredRadiusSelection(saved, find)) {
+      this.notice = {
+        requiresChoice: true,
+        reason: "radius-retired",
+        requested: { provider: "radius", modelId: "balanced" },
+        radiusReplacementAvailable: radiusAvailable(inner.modelRuntime.getAvailableSnapshot?.() ?? []),
+      };
+    } else if (
+      saved?.provider === LEGACY_AZURE_PROVIDER &&
+      model?.provider !== LEGACY_AZURE_PROVIDER &&
+      !(model?.provider === "azure" && model.id === saved.modelId)
+    )
+      this.notice = { requiresChoice: true, reason: "azure-review", requested: saved };
     if (!this.notice) return;
     if (this.notice.reason === "azure-renamed" && (model?.provider !== "azure" || model.id !== this.requested?.modelId))
       this.notice = { ...this.notice, requiresChoice: true, reason: "restore-fallback" };
@@ -139,6 +144,7 @@ export class SessionModelSelection {
           "MODEL_CONFIG_INVALID: models.json is invalid. All custom providers and overrides are inactive. Correct the configuration in Models settings and reload the session before sending.",
       });
     if (!notice?.requiresChoice) return;
+    if (notice.reason === "radius-retired") throw radiusSelectionError(!!notice.radiusReplacementAvailable);
     const saved = notice.requested ? `${notice.requested.provider}/${notice.requested.modelId}` : "the saved model";
     const azureHint =
       notice.requested?.provider === LEGACY_AZURE_PROVIDER
@@ -168,7 +174,7 @@ export class SessionModelSelection {
     if (invalidConfig(inner.modelRuntime.getError?.()) || this.notice?.reason === "azure-review") return;
     const model = this.requested && inner.modelRuntime.getModel(this.requested.provider, this.requested.modelId);
     // Missing models or failed authentication still require an explicit choice. Never unlock a fallback.
-    if (!model) return;
+    if (!model || retiredRadius(model)) return;
     await inner.setModel(model);
     this.selected(model);
   }
@@ -179,7 +185,9 @@ export class SessionModelSelection {
       factory: (pi) => {
         pi.on("cache_warming_decision", (_event, ctx) => {
           if (invalidConfig(ctx.modelRegistry.getError())) this.configRecoveryPending = true;
-          return this.configRecoveryPending || this.notice?.requiresChoice ? { action: "stop" } : undefined;
+          return this.configRecoveryPending || this.notice?.requiresChoice || retiredRadius(ctx.model)
+            ? { action: "stop" }
+            : undefined;
         });
       },
     };

@@ -100,6 +100,10 @@ async function fixture(t, options = {}) {
     ctx: { cwd: root, isProjectTrusted: () => true, sessionManager: { getSessionId: () => "session" } },
     pi: {
       getMcpServers: () => options.registered ?? [],
+      registerPendingNamespace(namespace, ready) {
+        options.onPending?.(namespace, ready);
+        void ready.catch(() => undefined);
+      },
       getSettings: () => options.settings ?? {},
       getAllTools: () => [...definitions.values()],
       getActiveTools: () => [...active],
@@ -909,4 +913,42 @@ test("Codemode sees the MCP result envelope with the server's structured field t
   assert.equal(schema.properties.structuredContent.$defs.Amount.type, "number");
   assert.ok(schema.properties.content);
   assert.ok(schema.properties.isError);
+});
+
+test("only invalid direct tools move to Codemode, including preview, persisted selections and schema changes", async (t) => {
+  const valid = { name: "safe", inputSchema: { type: "object", properties: { q: { type: "string" } } } };
+  const invalid = {
+    name: "search",
+    inputSchema: {
+      type: "object",
+      properties: { args: { type: "object", properties: { $vectorSearch: { type: "string" } } } },
+    },
+  };
+  const options = {
+    entryTools: true,
+    config: { command: "fixture", exposure: "direct" },
+    catalog: [valid, invalid],
+    orchestration: [],
+  };
+  const f = await fixture(t, options);
+  const target = "mcp__fixture__search";
+  const tools = f.service.tools("session");
+  assert.equal(tools.find((tool) => tool.originalName === "safe").active, true);
+  const entry = tools.find((tool) => tool.originalName === "search");
+  assert.equal(entry.exposure, "codemode");
+  assert.equal(entry.codemodeDisabled, true);
+  assert.equal(entry.executionAllowed, false);
+  assert.equal(f.active.has(target), false);
+  f.active.add(target);
+  await f.service.preparePrompt("session");
+  assert.equal(f.active.has(target), false);
+  assert.throws(() => f.service.declare("session", [target]), /Invalid MCP tool declarations/);
+  assert.equal(f.service.getConnection("session", "fixture").config.exposure, "direct");
+  const preview = await f.service.probe({ scope: "global", name: "fixture" }, "test-probe");
+  assert.equal(preview.tools.find((tool) => tool.originalName === "search").exposureReason, "invalid-parameter-name");
+  options.catalog = [valid, { ...valid, name: "search" }];
+  await f.service.getConnection("session", "fixture").refreshTools();
+  assert.ok(f.active.has(target));
+  assert.equal(f.service.tools("session").find((tool) => tool.name === target).exposureReason, undefined);
+  assert.equal(f.executed, 0);
 });

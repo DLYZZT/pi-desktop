@@ -3,7 +3,10 @@ import type { AuthorizationServerMetadata, OAuthClientMetadataDocument } from "@
 import type { McpServerConfig } from "../../contract/mcp";
 
 export function mcpNamespace(name: string): string {
-  return "mcp__" + name.replace(/[^A-Za-z0-9_]/gu, "_");
+  const normalized = "mcp__" + name.replace(/[^A-Za-z0-9_]/gu, "_");
+  // Pending lookups require the entire namespace plus "__" even on a 64-character hashed tool.
+  if (normalized.length <= 52) return normalized;
+  return normalized.slice(0, 43) + "_" + createHash("sha256").update(normalized).digest("hex").slice(0, 8);
 }
 
 /** Pi 1.x credential identity; the original server name remains available to the UI. */

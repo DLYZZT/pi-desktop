@@ -29,7 +29,7 @@ function pluginScopeLabel(scope: PluginScope, t: Translate): string {
 }
 
 function installLocation(scope: PluginScope, cwd: string): string {
-  return scope === "project" ? `${shortenPath(cwd)}/.pi/agent/{npm,git}` : "~/.pi/agent/{npm,git}";
+  return scope === "project" ? `${shortenPath(cwd)}/.pi/{npm,git}` : "~/.pi/agent/{npm,git}";
 }
 
 function findInstalledPackage(
@@ -40,7 +40,7 @@ function findInstalledPackage(
   const trimmed = source.trim();
   const withoutNpmPrefix = trimmed.startsWith("npm:") ? trimmed.slice(4) : trimmed;
   return (
-    packages.find((pkg) => pkg.scope === scope && pkg.source === trimmed) ??
+    packages.find((pkg) => pkg.scope === scope && (pkg.source === trimmed || pkg.installedPath === trimmed)) ??
     packages.find((pkg) => pkg.scope === scope && pkg.source === `npm:${withoutNpmPrefix}`) ??
     packages.find((pkg) => pkg.scope === scope && pkg.source.endsWith(trimmed))
   );
@@ -625,9 +625,17 @@ export function PluginsConfig({
         setPendingCapabilityOperation(null);
         setData(next);
         if (action === "remove") {
+          if (next.packages.some((entry) => packageKey(entry) === key)) {
+            setActionError(t("pluginStillConfigured", "The package is still configured. Refresh and try again."));
+            return;
+          }
           setSelected(next.packages[0] ? packageKey(next.packages[0]) : null);
           if (next.packages.length === 0) setAddMode(true);
-          setActionMessage(t("pluginPackageRemoved", "Package removed."));
+          setActionMessage(
+            sessionId
+              ? t("pluginRemovedReload", "Package removed. Reload open sessions to unload its resources.")
+              : t("pluginPackageRemoved", "Package removed."),
+          );
         } else {
           if (action === "install") setActionMessage(t("pluginPackageInstalled", "Package installed."));
           else if (action === "update") setActionMessage(t("pluginPackageUpdated", "Package updated."));
@@ -653,7 +661,7 @@ export function PluginsConfig({
         setBusyKey(null);
       }
     },
-    [cwd, t],
+    [cwd, sessionId, t],
   );
 
   const installPluginSource = useCallback(
@@ -992,6 +1000,11 @@ export function PluginsConfig({
                 />
               </div>
             )}
+            {addMode && actionMessage && (
+              <p role="status" style={{ fontSize: 12, color: "var(--success)" }}>
+                {actionMessage}
+              </p>
+            )}
             {addMode ? (
               <AddPluginPanel
                 cwd={cwd}
@@ -1081,6 +1094,16 @@ export function PluginsConfig({
               </span>
             )}
           </div>
+          {addMode && sessionId && (
+            <button
+              type="button"
+              disabled={loading || busyKey !== null}
+              style={buttonStyle(loading || busyKey !== null)}
+              onClick={() => void reloadSession()}
+            >
+              {busyKey === "reload" ? t("pluginReloading", "Reloading…") : t("pluginReloadSession", "Reload session")}
+            </button>
+          )}
           <button
             onClick={() => void loadPlugins()}
             disabled={loading || busyKey !== null}

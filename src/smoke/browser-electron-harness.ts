@@ -475,6 +475,7 @@ async function run(): Promise<void> {
   );
   mainWindow.show();
   await new Promise((resolve) => setTimeout(resolve, 250));
+  const profileSnapshots: string[][] = [];
   service = new BrowserService({
     userDataDir: app.getPath("userData"),
     getWindow: () => mainWindow,
@@ -491,10 +492,10 @@ async function run(): Promise<void> {
       privateNetworkApprovals += 1;
       return true;
     },
-    chooseSavePath: async (filename) => path.join(downloads, filename),
     chooseUploadPaths: async () => [uploadFile],
     secretCodec: fixtureSecretCodec,
     emit: (event) => {
+      if (event.type === "profiles-changed") profileSnapshots.push(event.profiles.map((profile) => profile.name));
       if (event.type === "permission-request") permissionRequests += 1;
       if (event.type === "permission-resolved") permissionResolutions += 1;
     },
@@ -512,8 +513,21 @@ async function run(): Promise<void> {
     undefined,
   );
 
+  const createdProfile = service.createProfile({ name: "Dock fixture", mode: "ephemeral" });
+  service.renameProfile(createdProfile.id, "Renamed fixture");
+  await service.deleteProfile(createdProfile.id);
+  assert.deepEqual(profileSnapshots, [["Temporary", "Dock fixture"], ["Temporary", "Renamed fixture"], ["Temporary"]]);
+  stage("profile-events-ready");
   service.updateSettings({ navigation: { allowHttp: true } });
-  const locallyApprovedTab = await service.createUserTab({ url: fixture.origin, activate: false });
+  // A user's first address must follow the same confirmation path as an existing tab,
+  // even when that tab belongs to a chat. Agent-only requests are tested below.
+  const locallyApprovedTab = await service.createUserTab({
+    url: fixture.origin,
+    ownerSessionId: "fixture-session",
+    activate: true,
+  });
+  assert.equal(locallyApprovedTab.ownerSessionId, "fixture-session");
+  assert.equal(locallyApprovedTab.url, new URL(fixture.origin).href);
   service.closeTab(locallyApprovedTab.id);
   assert.doesNotThrow(() => service!.setSurfaceVisible({ tabId: locallyApprovedTab.id, visible: true }));
   assert.doesNotThrow(() =>
@@ -910,6 +924,13 @@ async function run(): Promise<void> {
     generation: snapshot.generation,
   });
   await waitFor(() => fs.existsSync(path.join(downloads, "fixture.txt")), "download did not complete");
+  await waitFor(
+    () =>
+      service!
+        .getState()
+        .downloads.some((d) => d.state === "completed" && d.savePath === path.join(downloads, "fixture.txt")),
+    "download did not reach completed state",
+  );
   assert.equal(fs.readFileSync(path.join(downloads, "fixture.txt"), "utf8"), "download fixture");
   stage("download-ready");
   assert.ok(sensitiveApprovalRequests >= 2, "form submission and download must request sensitive-action approval");
@@ -1664,7 +1685,6 @@ async function run(): Promise<void> {
     confirmSensitiveAction: async () => true,
     confirmExternalProtocol: async () => false,
     confirmPrivateNetwork: async () => true,
-    chooseSavePath: async (filename) => path.join(downloads, filename),
     chooseUploadPaths: async () => [uploadFile],
     secretCodec: fixtureSecretCodec,
   });

@@ -35,6 +35,7 @@ import { OAuthDetail } from "./models/OAuthDetail";
 import { ApiKeyDetail } from "./models/ApiKeyDetail";
 import { AddProviderPicker } from "./models/AddProviderPicker";
 import { AzureUpgradeNotice } from "./models/AzureUpgradeNotice";
+import { RadiusDefaultNotice } from "./models/RadiusDefaultNotice";
 
 type Selection = ModelsConfigSelection;
 
@@ -548,6 +549,19 @@ export function ModelsConfig({
           )}
 
           <AzureUpgradeNotice report={azureUpgrade} />
+          {modelPreferences?.retiredRadiusDefault && (
+            <RadiusDefaultNotice
+              key={JSON.stringify([cwd, modelPreferences.retiredRadiusDefault])}
+              cwd={cwd ?? undefined}
+              preferences={modelPreferences}
+              retired={modelPreferences.retiredRadiusDefault}
+              onSaved={(result) => {
+                setModelPreferencesState(result);
+                onChanged?.();
+              }}
+              onReload={loadModelPreferences}
+            />
+          )}
           {configIssues.length > 0 && (
             <ConfigIssueList
               role="alert"

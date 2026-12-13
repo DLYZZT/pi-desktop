@@ -1,4 +1,5 @@
 import { implicitSessionModel } from "../new-session-default";
+import { retiredRadius } from "../radius-retirement";
 import { randomUUID } from "node:crypto";
 import { SessionManager, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { createDesktopAgentSessionServices as createAgentSessionServices } from "../desktop-session-services";
@@ -64,7 +65,7 @@ async function generateSessionTitle(
   modelId?: string,
 ): Promise<string | null> {
   const model = await resolveTitleModel(services, provider, modelId);
-  if (!model) return null;
+  if (!model || retiredRadius(model)) return null;
   try {
     const assistant = await services.modelRuntime.completeSimple(
       model,

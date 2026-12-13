@@ -12,7 +12,7 @@ import {
   createCodemodeExtension,
   createToolSearchExtension,
 } from "@earendil-works/pi-coding-agent";
-import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+import { createAssistantMessageEventStream, getCurrentTools } from "@earendil-works/pi-ai";
 import { createInMemoryTransportPair } from "@earendil-works/pi-mcp/testing";
 import { importTestBundle } from "#test-bundle";
 const { McpService, SessionExecutionHistory, SessionToolPolicy, setAgentSessionSource } = await importTestBundle(
@@ -28,7 +28,7 @@ const { McpService, SessionExecutionHistory, SessionToolPolicy, setAgentSessionS
   },
 );
 
-for (const mode of ["nested", "codemode", "search"])
+for (const mode of ["nested", "codemode", "search", "invalid-direct"])
   test(`real SDK ${mode} MCP calls validate foreign schemas and preserve original results`, async (t) => {
     const root = mkdtempSync(path.join(tmpdir(), "pi-mcp-sdk-")),
       manager = SessionManager.create(root, path.join(root, "sessions"));
@@ -69,6 +69,7 @@ for (const mode of ["nested", "codemode", "search"])
                               $id: "schemas/echo.json",
                               type: "object",
                               properties: {
+                                ...(mode === "invalid-direct" ? { $vectorSearch: { type: "string" } } : {}),
                                 text: { type: "string" },
                                 limit: { $ref: "#/$defs/limit" },
                                 names: { type: "array", items: { type: "string" } },
@@ -100,7 +101,10 @@ for (const mode of ["nested", "codemode", "search"])
       "global",
       undefined,
       "fixture",
-      { command: "fixture", exposure: mode === "search" ? "deferred" : "codemode" },
+      {
+        command: "fixture",
+        exposure: mode === "invalid-direct" ? "direct" : mode === "search" ? "deferred" : "codemode",
+      },
       "missing",
     );
     const services = await createAgentSessionServices({
@@ -175,7 +179,9 @@ for (const mode of ["nested", "codemode", "search"])
       session.getCallableToolNames().includes("mcp__fixture__echo"),
       JSON.stringify(session.getCallableToolNames()),
     );
-    session.agent.streamFunction = (model) => {
+    const declarations = [];
+    session.agent.streamFunction = (model, context) => {
+      declarations.push((context.tools ?? getCurrentTools(context.messages)).map((t) => t.name));
       const first = ++calls === 1,
         secondSearch = mode === "search" && calls === 2,
         stream = createAssistantMessageEventStream();
@@ -228,6 +234,14 @@ for (const mode of ["nested", "codemode", "search"])
     calls = 0;
     await session.prompt("Call the granted MCP fixture", { source: "rpc" });
     assert.equal(mcpCalls, 1);
+    if (mode === "invalid-direct") {
+      const tool = mcp.tools(manager.getSessionId())[0];
+      assert.equal(tool.configuredExposure, "direct");
+      assert.equal(tool.exposure, "codemode");
+      assert.equal(tool.exposureReason, "invalid-parameter-name");
+      assert.ok(declarations.every((names) => !names.includes("mcp__fixture__echo")));
+      assert.ok(declarations.every((names) => names.includes("codemode")));
+    }
     assert.deepEqual(receivedArguments, [{ text: "原始参数", limit: 10, names: ["null"], choice: 2 }]);
     const page = await history.query({ includeContent: true, maxContentBytes: 2097152 }),
       child = page.records.find((record) => record.toolName === "mcp__fixture__echo");

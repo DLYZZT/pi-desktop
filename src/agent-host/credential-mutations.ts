@@ -9,6 +9,8 @@ import { withLockedJsonFile, type JsonRecord } from "../shared/node/locked-json-
 import { resolveModelCredentialPath } from "./model-credential-path";
 
 function snapshot(provider: string, data: JsonRecord): CredentialSnapshot {
+  if (provider === "google-ai-ultra")
+    throw new RpcError({ code: "UNSUPPORTED", message: "Google AI Ultra credentials are managed by the CLI." });
   const credential = data[provider] as Credential | undefined;
   if (credential && credential.type !== "api_key" && credential.type !== "oauth")
     throw new Error("Stored credential has an unsupported type");

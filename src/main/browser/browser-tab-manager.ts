@@ -216,6 +216,7 @@ export class BrowserTabManager {
   async create(
     input: BrowserCreateTabInput = {},
     navigationOptions?: Electron.LoadURLOptions,
+    userInitiated = !input.ownerSessionId,
   ): Promise<BrowserTabInfo> {
     this.assertAvailable();
     const settings = this.options.getSettings();
@@ -301,7 +302,8 @@ export class BrowserTabManager {
       if (input.activate !== false) this.activate(id);
       const url = input.url ?? settings.navigation.homepage;
       if (url !== "about:blank") {
-        await this.navigate(id, url, input.ownerSessionId ?? undefined, !input.ownerSessionId, navigationOptions);
+        const caller = userInitiated ? undefined : (input.ownerSessionId ?? undefined);
+        await this.navigate(id, url, caller, userInitiated, navigationOptions);
       }
       return structuredClone(record.info);
     } catch (error) {

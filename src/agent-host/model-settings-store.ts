@@ -148,6 +148,28 @@ export async function saveRoutingSettings(config: AutoRoutingConfig, version: st
   return readRoutingSettings(agentDir);
 }
 
+export function radiusDefaultVersion(directory: string) {
+  return contentVersion(readRaw(path.join(directory, "settings.json")));
+}
+
+/** The caller has verified the effective provider, project trust and replacement catalog. */
+export async function replaceRadiusDefault(
+  directory: string,
+  expectedVersion: string,
+  provider: string,
+  modelId: string,
+) {
+  await write(path.join(directory, "settings.json"), expectedVersion, (previous) => {
+    if (
+      (previous.defaultProvider !== undefined && previous.defaultProvider !== "radius") ||
+      (previous.defaultModel !== undefined && previous.defaultModel !== "balanced") ||
+      (previous.defaultProvider === undefined && previous.defaultModel === undefined)
+    )
+      throw new RpcError({ code: "CONFLICT", message: "The retired Radius default changed. Reload model settings." });
+    return { ...previous, defaultProvider: provider, defaultModel: modelId };
+  });
+}
+
 export async function saveAdvancedSettings(config: AdvancedModelSettings, version: string, agentDir = getAgentDir()) {
   validateAdvanced(config);
   await write(path.join(agentDir, "settings.json"), version, (previous) => {

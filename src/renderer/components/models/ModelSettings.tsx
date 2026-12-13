@@ -126,6 +126,9 @@ export function RoutingSettings({ cwd, onChanged }: { cwd?: string | null; onCha
     onChanged,
   );
   const { config } = settings;
+  const retiredRoute =
+    [config?.fast, config?.strong].some((ref) => ref?.provider === "radius" && ref.modelId === "balanced") &&
+    !models.some((m) => m.type === "chat" && m.provider === "radius" && m.modelId === "balanced");
   const change = (patch: Partial<AutoRoutingConfig>) => settings.change((current) => ({ ...current, ...patch }));
   const chooseModel = (label: string, role: "fast" | "strong" | "classifier") => {
     const choices = models.filter(
@@ -165,6 +168,14 @@ export function RoutingSettings({ cwd, onChanged }: { cwd?: string | null; onCha
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <SectionTitle>{t("modelAutoRouting", "Auto routing")}</SectionTitle>
+      {retiredRoute && (
+        <p role="alert" style={mutedHintStyle}>
+          {t("radiusRoutingRetired", "Radius retired balanced. Select a replacement for each affected route and save.")}
+          {models.some(
+            (m) => m.type === "chat" && m.provider === "radius" && m.modelId === "deepseek-v4.1-flash" && m.available,
+          ) && " " + t("radiusRecommend", "We recommend deepseek-v4.1-flash.")}
+        </p>
+      )}
       <p style={mutedHintStyle}>
         {t(
           "modelRoutingHelp",

@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
+import { mcpNamespace } from "./oauth-identity";
 import { mcpToolIdentity, type McpToolIdentity, type NamedMcpTool } from "../../shared/mcp-tool-identity";
 
 function baseName(tool: McpToolIdentity): string {
-  return `mcp__${tool.server}__${tool.resource ? "read_resource" : tool.tool}`.replace(/[^A-Za-z0-9_]/gu, "_");
+  return `${mcpNamespace(tool.server)}__${tool.resource ? "read_resource" : tool.tool}`.replace(/[^A-Za-z0-9_]/gu, "_");
 }
 function hashedName(tool: McpToolIdentity): string {
   const identity = `${tool.server}\0${tool.resource ? "__read_resource\0resource" : tool.tool}`;

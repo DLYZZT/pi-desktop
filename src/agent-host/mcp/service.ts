@@ -7,7 +7,13 @@ import {
   type AgentToolResult,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { createMcpResultSchema, type Tool, McpTimeoutError, McpConnectionClosedError } from "@earendil-works/pi-mcp";
+import {
+  createMcpResultSchema,
+  isMcpInputSchemaDeclarable,
+  type Tool,
+  McpTimeoutError,
+  McpConnectionClosedError,
+} from "@earendil-works/pi-mcp";
 import type {
   McpInstanceSnapshot,
   McpServerConfig,
@@ -31,7 +37,7 @@ import { mcpAuthenticationMode } from "../../shared/mcp-auth-mode";
 import { isOrchestrationTool } from "../../shared/orchestration-tools";
 import { McpOAuthStore } from "./oauth-store";
 import { McpOAuthLoginManager, type McpLoginInput } from "./oauth-login";
-import { mcpAuthConfiguration, mcpCredentialKey, mcpNamespace } from "./oauth-identity";
+import { mcpAuthConfiguration, mcpCredentialKey } from "./oauth-identity";
 import { McpConnection, type McpConnectionOptions } from "./connection";
 import { mcpModelContent } from "./model-content";
 import { McpAuthorizationRequests } from "./authorization";
@@ -44,6 +50,9 @@ import {
   mcpExposures,
   mcpServersSection,
   neededMcpServers,
+  catalogFailures,
+  startMcpConnection,
+  serverNamespace,
   waitForMcpConnections,
 } from "./discovery";
 
@@ -67,8 +76,15 @@ interface Registration {
   connection: McpConnection;
   tool: Tool;
   name: string;
-  exposure: McpToolView["exposure"];
+  exposure: Exclude<McpToolView["exposure"], "codemode-deferred">;
+  exposureReason?: McpToolView["exposureReason"];
   resource?: boolean;
+}
+function exposureFor(config: McpServerConfig, tool: Tool) {
+  const exposure = mcpToolExposure(config, tool.name);
+  if (exposure === "direct" && !isMcpInputSchemaDeclarable(tool.inputSchema))
+    return { exposure: "codemode", configuredExposure: "direct", exposureReason: "invalid-parameter-name" } as const;
+  return { exposure };
 }
 interface SessionBinding {
   id: string;
@@ -83,6 +99,7 @@ interface SessionBinding {
   autoEnableCodemode: boolean;
   pending: boolean;
   queue: Promise<void>;
+  catalogReady?: Promise<void>;
   closed: boolean;
   declarations?: Set<string>;
   grantRevision: number;
@@ -273,7 +290,9 @@ export class McpService {
       if (
         binding.hooks.isEmpty() ||
         !Array.isArray(names) ||
-        names.some((name) => !isMcpManagedTool(name) || !known.has(name))
+        names.some(
+          (name) => !isMcpManagedTool(name) || !known.has(name) || binding.registrations.get(name)?.exposureReason,
+        )
       )
         throw new RpcError({ code: "BAD_REQUEST", message: "Invalid MCP tool declarations" });
       const entries = names.filter((name) => !name.startsWith("mcp__"));
@@ -364,9 +383,20 @@ export class McpService {
     this.authorization.reset(sessionId);
     this.sessions.get(sessionId)?.discoveryNotices.clear();
   }
-  async preparePrompt(sessionId: string, signal?: AbortSignal): Promise<string | undefined> {
+  async preparePrompt(sessionId: string, signal?: AbortSignal, codemodeSection?: string): Promise<string | undefined> {
     const binding = this.sessions.get(sessionId);
     if (!binding || binding.closed || binding.hooks.isEmpty()) return;
+    // The codemode hook runs first. Compare against the section it actually rendered, even
+    // if a server finishes connecting during the direct-tool startup wait.
+    const listed = new Set<string>();
+    if (codemodeSection) {
+      const { pi } = binding.hooks;
+      for (const { namespace } of pi.getPendingNamespaces()) listed.add(namespace.name);
+      for (const tool of pi.getAllTools()) {
+        if ((tool.exposure === "codemode" || tool.exposure === "deferred") && tool.namespace)
+          listed.add(tool.namespace.name);
+      }
+    }
     if (!binding.waitedForDirect) {
       binding.waitedForDirect = true;
       await waitForMcpConnections(
@@ -377,7 +407,10 @@ export class McpService {
         signal,
       );
     }
-    return mcpServersSection([...binding.connections.values()], new Set(binding.hooks.pi.getActiveTools()));
+    const active = binding.hooks.pi.getActiveTools();
+    const safe = active.filter((name) => !binding.registrations.get(name)?.exposureReason);
+    if (safe.length !== active.length) binding.hooks.pi.setActiveTools(safe);
+    return mcpServersSection([...binding.connections.values()], new Set(safe), listed);
   }
   async prepareToolCall(
     sessionId: string,
@@ -389,9 +422,10 @@ export class McpService {
     const binding = this.sessions.get(sessionId);
     if (!binding || binding.closed || binding.hooks.isEmpty()) return;
     const tool = binding.hooks.pi.getAllTools().find((entry) => entry.name === name);
-    const needed = neededMcpServers([...binding.connections.values()], name, input, tool?.reachesTools);
+    const connections = [...binding.connections.values()];
+    const needed = neededMcpServers(connections, name, input, tool?.reachesTools);
     await waitForMcpConnections(needed, 30000, signal);
-    const notice = mcpAvailabilityNotice(needed);
+    const notice = mcpAvailabilityNotice([...new Set([...needed, ...catalogFailures(connections, name, input)])]);
     if (notice) {
       if (binding.discoveryNotices.size >= 512)
         binding.discoveryNotices.delete(binding.discoveryNotices.keys().next().value!);
@@ -553,7 +587,7 @@ export class McpService {
           description: tool.description,
           inputSchema: tool.inputSchema,
           annotations: tool.annotations ? { ...tool.annotations } : undefined,
-          exposure: mcpToolExposure(entry.config, tool.name),
+          ...exposureFor(entry.config, tool),
           active: false,
           callable: false,
           executionAllowed: false,
@@ -651,6 +685,13 @@ export class McpService {
         inputSchema: entry.tool.inputSchema,
         annotations: entry.tool.annotations ? { ...entry.tool.annotations } : undefined,
         exposure: entry.exposure,
+        ...(entry.exposureReason
+          ? {
+              configuredExposure: "direct" as const,
+              exposureReason: entry.exposureReason,
+              codemodeDisabled: !active.has("codemode"),
+            }
+          : {}),
         active: active.has(entry.name),
         callable: entry.connection.snapshot.state === "connected",
         executionAllowed: binding.hooks.isAllowed(entry.name),
@@ -841,7 +882,7 @@ export class McpService {
       });
       binding.connections.set(name, connection);
       // A session starts independently of server network latency; tools appear only after actual initialization.
-      void connection.start().catch(() => undefined);
+      startMcpConnection(binding.hooks.pi, connection, () => binding.catalogReady);
     }
     if (!binding.hooks.isRunning()) {
       binding.pending = false;
@@ -892,8 +933,8 @@ export class McpService {
       const keepActive =
         binding.registrations.get(name)?.connection === connection && binding.hooks.pi.getActiveTools().includes(name);
       binding.names.set(name, owner);
-      const exposure = mcpToolExposure(connection.config, tool.name),
-        entry = { connection, tool, name, exposure };
+      const entry: Registration = { connection, tool, name, ...exposureFor(connection.config, tool) };
+      const { exposure, exposureReason } = entry;
       binding.registrations.set(name, entry);
       binding.hooks.pi.registerTool({
         name,
@@ -903,13 +944,14 @@ export class McpService {
         outputSchema: Type.Unsafe(createMcpResultSchema(tool.outputSchema)),
         exposure: exposure === "codemode" ? "deferred" : exposure,
         namespace: {
-          name: mcpNamespace(connection.snapshot.name),
-          aliases: [connection.snapshot.name],
-          description: connection.config.description,
+          ...serverNamespace(connection),
           instructions: connection.client.instructions,
         },
         annotations: tool.annotations,
-        defaultActive: exposure !== "hidden" && (exposure === "direct" || keepActive) && !binding.hooks.isEmpty(),
+        defaultActive:
+          !exposureReason && exposure !== "hidden" && (exposure === "direct" || keepActive) && !binding.hooks.isEmpty(),
+        // Explicit extension or transcript selections must never send an invalid declaration.
+        ...(exposureReason ? { prepareLoadout: () => ({ hiddenDeclarations: [name] }) } : {}),
         execute: async (_id, args: Record<string, unknown>, signal): Promise<AgentToolResult<McpExecutionDetails>> => {
           if (
             binding.closed ||
@@ -980,9 +1022,7 @@ export class McpService {
       description: "Read one ordinary resource from this MCP server",
       exposure: "deferred",
       namespace: {
-        name: mcpNamespace(connection.snapshot.name),
-        aliases: [connection.snapshot.name],
-        description: connection.config.description,
+        ...serverNamespace(connection),
         instructions: connection.client.instructions,
       },
       defaultActive: false,
@@ -1035,7 +1075,7 @@ export class McpService {
     if (
       binding.autoEnableCodemode &&
       orchestration === undefined &&
-      exposures.some((value) => value === "codemode" || value === "codemode-deferred") &&
+      exposures.includes("codemode") &&
       all.has("codemode") &&
       !defaults.includes("-codemode")
     )
@@ -1051,7 +1091,7 @@ export class McpService {
       for (const name of active) if (isOrchestrationTool(name)) active.delete(name);
       for (const name of orchestration) if (all.has(name)) active.add(name);
     }
-    binding.hooks.pi.setActiveTools([...active]);
+    binding.hooks.pi.setActiveTools([...active].filter((name) => !binding.registrations.get(name)?.exposureReason));
   }
   private hide(binding: SessionBinding, name: string): void {
     binding.registrations.delete(name);
@@ -1081,6 +1121,7 @@ export class McpService {
         resource: entry.resource,
       })),
     );
+    binding.catalogReady = pending || undefined;
     if (pending)
       void pending.catch((error: unknown) => {
         if (binding.closed) return;

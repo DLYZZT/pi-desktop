@@ -216,7 +216,7 @@ test("SDK wildcard selection retains MCP discovery without granting execution, a
   }
 });
 
-test("Codemode-only mode excludes hidden tool guidelines from the final Desktop prompt while keeping authorized nested reads", async (t) => {
+test("Codemode-only lists enabled tool guidance once inside codemode and keeps hidden tools private", async (t) => {
   const f = await fixture(t, {
     tools: ["read", "codemode"],
     settings: { codemode: { mode: "only" } },
@@ -226,8 +226,17 @@ test("Codemode-only mode excludes hidden tool guidelines from the final Desktop 
         label: "Read",
         description: "Fixture reader",
         parameters: Type.Object({ path: Type.String() }),
-        promptGuidelines: ["HIDDEN_READ_GUIDELINE_SENTINEL"],
+        promptGuidelines: ["READ_GUIDELINE_SENTINEL"],
         execute: async () => ({ content: [{ type: "text", text: "READ_FIXTURE" }] }),
+      },
+      {
+        name: "hidden_fixture",
+        label: "Hidden",
+        exposure: "hidden",
+        description: "PRIVATE_FIXTURE",
+        parameters: Type.Object({}),
+        promptGuidelines: ["HIDDEN_GUIDELINE_SENTINEL"],
+        execute: async () => assert.fail("hidden tool executed"),
       },
     ],
   });
@@ -235,7 +244,10 @@ test("Codemode-only mode excludes hidden tool guidelines from the final Desktop 
   assert.equal(result.isError, false);
   assert.match(JSON.stringify(result.content), /READ_FIXTURE/);
   const first = f.requests[0];
-  assert.doesNotMatch(first.systemPrompt ?? getCurrentSystemPrompt(first.messages), /HIDDEN_READ_GUIDELINE_SENTINEL/);
+  const system = first.systemPrompt ?? getCurrentSystemPrompt(first.messages);
+  assert.match(system, /<codemode>[\s\S]*READ_GUIDELINE_SENTINEL[\s\S]*<\/codemode>/);
+  assert.equal(system.split("READ_GUIDELINE_SENTINEL").length, 2);
+  assert.doesNotMatch(system, /PRIVATE_FIXTURE|HIDDEN_GUIDELINE_SENTINEL|hidden_fixture/);
   assert.deepEqual(
     (first.tools ?? getCurrentTools(first.messages)).map((tool) => tool.name),
     ["codemode"],

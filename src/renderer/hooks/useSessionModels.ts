@@ -4,9 +4,10 @@ import { listModels, cancelModelsRefresh, refreshModels as requestModelsRefresh 
 import { LatestRequestGate } from "@/lib/latest-request-gate";
 import { useI18n } from "@/i18n";
 import type { NoticeType } from "@/lib/notice-queue";
+import { modelSelectionNoticeText } from "@/lib/model-selection-notice";
 
 type SelectedModel = { provider: string; modelId: string };
-type ModelEntry = { id: string; name: string; provider: string; virtual?: boolean };
+type ModelEntry = ModelsListResult["models"][number];
 
 export interface SessionModelsOptions {
   isNew: boolean;
@@ -37,6 +38,11 @@ export function useSessionModels({ isNew, cwd, refreshKey, addNotice }: SessionM
   const modelRefreshRequestRef = useRef<string | null>(null);
   const modelListRequestGateRef = useRef(new LatestRequestGate());
   const modelListSizeRef = useRef(0);
+  const warnedDefault = useRef(false);
+  const explicitSelection = useRef(false);
+  useEffect(() => {
+    explicitSelection.current = newSessionModel !== null;
+  }, [newSessionModel]);
   const applyModelsResult = useCallback(
     (d: ModelsListResult) => {
       const nextList: ModelEntry[] = d.models ?? [];
@@ -53,6 +59,20 @@ export function useSessionModels({ isNew, cwd, refreshKey, addNotice }: SessionM
       setModelList(nextList);
       setModelCatalog(d.catalog);
       if (isNew) {
+        if (d.retiredRadiusDefault && !warnedDefault.current && !explicitSelection.current) {
+          addNotice({
+            type: "warning",
+            message: modelSelectionNoticeText(
+              {
+                reason: "radius-retired",
+                requiresChoice: true,
+                radiusReplacementAvailable: d.radiusReplacementAvailable,
+              },
+              t,
+            ),
+          });
+        }
+        warnedDefault.current = !!d.retiredRadiusDefault;
         const match = d.defaultModel
           ? nextList.find((m) => m.id === d.defaultModel?.modelId && m.provider === d.defaultModel?.provider)
           : undefined;
@@ -63,7 +83,7 @@ export function useSessionModels({ isNew, cwd, refreshKey, addNotice }: SessionM
         );
       }
     },
-    [isNew],
+    [isNew, addNotice, t],
   );
 
   const loadModels = useCallback(

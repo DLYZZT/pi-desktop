@@ -129,6 +129,7 @@ Managed background processes support macOS, Linux, and Windows 11 x64. Windows A
 
 ### MCP services and tools
 
+- When upgrading from Pi 1.8, extensions that register tools late should use `pi.registerPendingNamespace(namespace, ready)`. Codemode now returns an empty list from `reachesTools()`. A script can use `await api("mcp__docs")` to wait for a specific server. Direct tools with unsupported parameter names are available through Codemode only. The tools panel explains why.
 - Add, edit, or import global and project-scoped stdio or Streamable HTTP services in Settings → MCP, inspect connection status, test connections, and reconnect
 - Use MCP OAuth sign-in, cancellation, credential refresh, and provider credential references; browse tools, resources, and resource templates, and preview resource content
 - Project configuration overrides global entries with the same name; extension sources and pending changes are shown separately, and tools still require session authorization after configuration is saved
@@ -151,6 +152,7 @@ Managed background processes support macOS, Linux, and Windows 11 x64. Windows A
 - Detect external configuration changes when saving model and advanced settings to avoid overwriting edits made through the CLI or an editor
 - Search for, install, and configure Skills; normal installs keep npm's default concurrency, with one isolated-cache retry for network, timeout, or cache-lock failures
 - Manage Plugins while continuing to use the Pi Agent extension ecosystem
+- Search by name, full ID, or source label in the chat picker and Settings → Models. Stars are local to Desktop and leave defaults and enabled models unchanged. If you used Radius `balanced`, choose a replacement in Models and in any affected Auto routes. Existing transcripts are preserved.
 
 On the development branch, run `npm run check:models-config` for a read-only configuration preflight. Invalid fields disable the whole custom configuration; Models settings preserve its content for repair. OpenRouter's personalized catalog shares the Pi CLI cache without credential or endpoint partitioning. With different credentials, especially offline, the list may reflect another runtime; it is not proof of authorization for the current key.
 
@@ -207,7 +209,7 @@ Generated images appear in final replies and remain viewable when session histor
 
 The latest stable version is [v0.7.0](https://github.com/DLYZZT/pi-desktop/releases/tag/v0.7.0), with builds for macOS Apple Silicon and Intel, Windows x64, and Linux x64.
 
-Version 0.7.0 bundles Pi Coding Agent 1.8.0. You can browse sessions by project, pin projects and sessions, and reopen an earlier prompt for editing from the branch tree. Switching projects restores each project's open file tabs. To build locally, [run from source](#run-locally).
+The current source bundles Pi Coding Agent 1.10.0. Both model pickers support source labels, search, and favorites. Codemode waits for the MCP servers a script names. You can browse sessions by project, pin projects and sessions, and reopen an earlier prompt for editing from the branch tree. Switching projects restores each project's open file tabs. To build locally, [run from source](#run-locally).
 
 Regular users do not need to install the Pi CLI, Pi Coding Agent, Node.js, or npm just to use the Agent. When a Skill, Plugin, or Agent script needs additional developer tools, the application first reuses healthy system installations and can install private runtimes after explicit user confirmation.
 

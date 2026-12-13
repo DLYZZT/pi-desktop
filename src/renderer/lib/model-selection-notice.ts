@@ -4,6 +4,13 @@ export function modelSelectionNoticeText(
   notice: ModelSelectionNotice,
   t: (key: string, fallback: string) => string,
 ): string {
+  if (notice.reason === "radius-retired")
+    return notice.radiusReplacementAvailable
+      ? t(
+          "radiusChooseReplacement",
+          "Radius retired balanced. Choose a model before sending. We recommend deepseek-v4.1-flash.",
+        )
+      : t("radiusChooseModel", "Radius retired balanced. Choose an available model before sending.");
   if (notice.reason === "config-invalid")
     return t(
       "modelConfigInvalid",

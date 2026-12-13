@@ -4,6 +4,7 @@ import type { CatalogModel } from "../../contract/model-settings";
 import { RpcError } from "../../contract/types";
 import { createDesktopAgentSessionServices } from "../desktop-session-services";
 import { probeChatModel } from "../model-chat-probe";
+import { retiredRadius } from "../radius-retirement";
 import {
   readRoutingSettings,
   saveRoutingSettings,
@@ -35,6 +36,7 @@ export function createModelSettingsHandlers(resolveRuntime: typeof runtime = run
               (model) =>
                 model.provider === ref.provider &&
                 model.id === ref.modelId &&
+                !retiredRadius(model) &&
                 (model.type ?? "chat") === type &&
                 model.api !== "pi-virtual",
             )
@@ -54,14 +56,17 @@ export function createModelSettingsHandlers(resolveRuntime: typeof runtime = run
       const key = (model: { provider: string; id: string; type?: CatalogModel["type"] }) =>
         JSON.stringify([model.provider, model.id, model.type ?? "chat"]);
       const available = new Set((await models.getAllAvailable()).map(key));
-      const catalog: CatalogModel[] = models.getAllModels().map((model) => ({
-        provider: model.provider,
-        modelId: model.id,
-        name: model.name,
-        type: model.type ?? "chat",
-        virtual: model.api === "pi-virtual",
-        available: available.has(key(model)),
-      }));
+      const catalog: CatalogModel[] = models
+        .getAllModels()
+        .filter((m) => !retiredRadius(m))
+        .map((model) => ({
+          provider: model.provider,
+          modelId: model.id,
+          name: model.name,
+          type: model.type ?? "chat",
+          virtual: model.api === "pi-virtual",
+          available: available.has(key(model)),
+        }));
       return { models: catalog };
     },
     test: async ({ provider, modelId, type, cwd }) => {
@@ -69,7 +74,8 @@ export function createModelSettingsHandlers(resolveRuntime: typeof runtime = run
         throw new RpcError({ code: "BAD_REQUEST", message: "Invalid model type" });
       const models = await resolveRuntime(cwd);
       const model = models.getModelOfType(type, provider, modelId);
-      if (!model || model.api === "pi-virtual") return { ok: false, error: "Select a physical catalog model" };
+      if (!model || retiredRadius(model) || model.api === "pi-virtual")
+        return { ok: false, error: "Select a physical catalog model" };
       const started = Date.now();
       const options = { signal: AbortSignal.timeout(60_000), timeoutMs: 60_000, maxRetries: 0 };
       try {

@@ -66,7 +66,6 @@ export interface BrowserServiceOptions {
   confirmRouteBypass?: (origin: string, ruleId: string) => Promise<boolean>;
   confirmExternalProtocol?: (url: string) => Promise<boolean>;
   confirmPrivateNetwork?: (url: string) => Promise<boolean>;
-  chooseSavePath?: (filename: string) => Promise<string | null>;
   chooseUploadPaths?: () => Promise<string[]>;
   secretCodec?: BrowserSecretCodec;
 }
@@ -265,7 +264,7 @@ export class BrowserService {
   }
 
   createUserTab(input: BrowserCreateTabInput): Promise<BrowserTabInfo> {
-    return this.tabs.create(input);
+    return this.tabs.create(input, undefined, true);
   }
 
   activateTab(tabId: string): void {
@@ -380,6 +379,14 @@ export class BrowserService {
     return this.profiles.list();
   }
 
+  private publishProfiles(): void {
+    this.emit({
+      type: "profiles-changed",
+      profiles: this.profiles.list(),
+      defaultProfileId: this.policy.getSettings().panel.defaultProfileId,
+    });
+  }
+
   createProfile(input: BrowserCreateProfileInput): BrowserProfileInfo {
     if (input.mode === "unsafe" && !this.policy.isAdvancedEnabled()) {
       throw new BrowserError(
@@ -387,11 +394,15 @@ export class BrowserService {
         "Enable Advanced Browser Mode before creating an advanced Profile",
       );
     }
-    return this.profiles.create(input);
+    const profile = this.profiles.create(input);
+    this.publishProfiles();
+    return profile;
   }
 
   renameProfile(profileId: string, name: string): BrowserProfileInfo {
-    return this.profiles.rename(profileId, name);
+    const profile = this.profiles.rename(profileId, name);
+    this.publishProfiles();
+    return profile;
   }
 
   async deleteProfile(profileId: string): Promise<void> {
@@ -413,6 +424,7 @@ export class BrowserService {
     if (this.policy.getSettings().panel.defaultProfileId === profileId) {
       this.updateSettings({ panel: { defaultProfileId: DEFAULT_BROWSER_PROFILE_ID } });
     }
+    this.publishProfiles();
   }
 
   async clearProfileData(profileId: string, dataType: BrowserDataType): Promise<void> {
@@ -648,7 +660,6 @@ export class BrowserService {
       session: browserSession,
       getSettings: () => this.policy.getSettings().downloads,
       getTabForWebContents: (id) => this.tabs.getTabForWebContents(id),
-      chooseSavePath: (filename) => this.options.chooseSavePath?.(filename) ?? this.defaultChooseSavePath(filename),
       emit: (event) => this.emit(event),
     });
     this.downloads.set(profile.id, downloadManager);
@@ -1325,11 +1336,6 @@ export class BrowserService {
       noLink: true,
     });
     return result.response === 1;
-  }
-
-  private async defaultChooseSavePath(filename: string): Promise<string | null> {
-    const result = await dialog.showSaveDialog(this.options.getWindow() ?? undefined!, { defaultPath: filename });
-    return result.canceled ? null : (result.filePath ?? null);
   }
 
   private async defaultChooseUploadPaths(): Promise<string[]> {
