@@ -188,6 +188,34 @@ test("SDK nested results and original canonical history survive reopening withou
   assert.ok(event.result.structuredContent);
 });
 
+test("execution observations stay in the model prefix across tool calls", async (t) => {
+  const f = await fixture(t);
+  const requests = [];
+  f.session.agent.streamFunction = (model, context) => {
+    requests.push(structuredClone(context.messages));
+    const i = requests.length;
+    return i <= 2
+      ? assistant(
+          model,
+          [{ type: "toolCall", id: `call-${i}`, name: "caller", arguments: { text: String(i) } }],
+          "toolUse",
+        )
+      : assistant(model, [{ type: "text", text: "done" }], "stop");
+  };
+  await f.session.prompt("Run the fixture twice", { source: "rpc" });
+  assert.equal(requests.length, 3);
+  assert.match(JSON.stringify(requests[1]), /Recorded tool execution states/);
+  assert.deepEqual(requests[2].slice(0, requests[1].length), requests[1]);
+  const snapshots = () =>
+    f.manager
+      .getBranch()
+      .filter((entry) => entry.type === "custom_message" && entry.customType === "pi-desktop-execution-state");
+  assert.equal(snapshots().length, 2);
+  assert.ok(snapshots().every((entry) => entry.display === false));
+  await f.session.prompt("Continue", { source: "rpc" });
+  assert.equal(snapshots().length, 2);
+});
+
 test("a parent failure preserves the independently successful nested execution", async (t) => {
   const f = await fixture(t, true);
   await f.session.prompt("Use the fixture", { source: "rpc" });
