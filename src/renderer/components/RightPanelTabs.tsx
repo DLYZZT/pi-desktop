@@ -10,8 +10,53 @@ import {
 } from "react";
 import { useI18n } from "@/i18n";
 import { bindPanelTabReorder, type PanelTabMoveHandler } from "@/lib/panel-tab-reorder";
+import type { RightPanelToolKind } from "@/lib/right-panel-tools";
 
-export type RightPanelToolKind = "explorer" | "browser" | "processes" | "herdr-terminal";
+export type { RightPanelToolKind };
+
+export function useRightPanelToolCopy(): {
+  labels: Record<RightPanelToolKind, string>;
+  descriptions: Record<RightPanelToolKind, string>;
+} {
+  const { t } = useI18n();
+  return {
+    labels: {
+      explorer: t("explorer", "Explorer"),
+      browser: t("browser", "Browser"),
+      terminal: t("terminal", "Terminal"),
+      processes: t("processes", "Processes"),
+      "herdr-terminal": t("herdrTerminal", "Herdr Terminal"),
+    },
+    descriptions: {
+      explorer: t("panelHomeExplorerHint", "Browse the project's files and open them in tabs."),
+      browser: t("panelHomeBrowserHint", "Built-in browser shared with the agent's browser tools."),
+      terminal: t("panelHomeTerminalHint", "Your own shell in this project. Agents have no access to it."),
+      processes: t("panelHomeProcessesHint", "Dev servers and watchers started for this project."),
+      "herdr-terminal": t("panelHomeHerdrHint", "Watch or take over a Herdr agent pane."),
+    },
+  };
+}
+
+export function RightPanelCountBadge({ children, alert = false }: { children: ReactNode; alert?: boolean }) {
+  return (
+    <span
+      style={{
+        minWidth: 16,
+        height: 16,
+        padding: "0 4px",
+        display: "inline-grid",
+        placeItems: "center",
+        borderRadius: 8,
+        background: alert ? "#dc2626" : "var(--accent)",
+        color: "white",
+        fontSize: 9,
+        fontWeight: 700,
+      }}
+    >
+      {children}
+    </span>
+  );
+}
 
 /**
  * The tab strip hides its scrollbar, so it fades the edge where more tabs are
@@ -101,11 +146,17 @@ export function RightPanelToolIcon({ kind, size = 13 }: { kind: RightPanelToolKi
           <path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18" />
         </svg>
       );
-    case "processes":
+    case "terminal":
       return (
         <svg {...common}>
           <rect x="3" y="4" width="18" height="16" rx="2" />
           <path d="m7 9 3 3-3 3M13 15h4" />
+        </svg>
+      );
+    case "processes":
+      return (
+        <svg {...common}>
+          <path d="M3 12h4l3-8 4 16 3-8h4" />
         </svg>
       );
     case "herdr-terminal":
@@ -136,10 +187,22 @@ export function RightPanelToolTab({
 }) {
   const { t } = useI18n();
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (active) revealTabInStrip(ref.current);
+  useLayoutEffect(() => {
+    const tab = ref.current;
+    if (!active || !tab) return;
+    const reveal = () => revealTabInStrip(tab);
+    reveal();
+    const strip = tab.closest(".right-panel-tab-strip");
+    if (!strip || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(reveal);
+    observer.observe(strip);
+    observer.observe(tab);
+    return () => observer.disconnect();
   }, [active]);
-  const closeLabel = t("closePanelTab", "Close {tab}").replace("{tab}", label);
+  const closeLabel =
+    kind === "terminal"
+      ? t("terminalHide", "Hide terminal panel (shells keep running)")
+      : t("closePanelTab", "Close {tab}").replace("{tab}", label);
   return (
     <div
       ref={ref}

@@ -43,11 +43,15 @@ export default defineConfig({
     "process.env.NODE_ENV": JSON.stringify(process.env.NODE_ENV ?? "development"),
   },
   resolve: {
-    alias: {
-      "@": path.resolve(__dirname, "src/renderer"),
-      "@contract": path.resolve(__dirname, "src/contract"),
-      "@shared": path.resolve(__dirname, "src/shared"),
-    },
+    alias: [
+      // esbuild drops a variable declaration when it both minifies xterm 6.0's ESM entry and lowers it to
+      // Vite's default es2020 target; the next DECRQM query (Vim sends one) then stops all terminal output.
+      // Only redirect the package itself, leaving the CSS and add-ons untouched.
+      { find: /^@xterm\/xterm$/, replacement: path.resolve(__dirname, "node_modules/@xterm/xterm/lib/xterm.js") },
+      { find: "@", replacement: path.resolve(__dirname, "src/renderer") },
+      { find: "@contract", replacement: path.resolve(__dirname, "src/contract") },
+      { find: "@shared", replacement: path.resolve(__dirname, "src/shared") },
+    ],
   },
   server: {
     port: 5173,

@@ -97,6 +97,15 @@ export function createMainWindow(options: CreateMainWindowOptions): BrowserWindo
     }
   });
 
+  // A page that goes away while its terminal has focus cannot hand the menu shortcuts back.
+  const restoreMenuShortcuts = () => {
+    if (!win.isDestroyed()) win.webContents.setIgnoreMenuShortcuts(false);
+  };
+  win.webContents.on("did-start-navigation", (details) => {
+    if (details.isMainFrame && !details.isSameDocument) restoreMenuShortcuts();
+  });
+  win.webContents.on("render-process-gone", restoreMenuShortcuts);
+
   win.on("close", (event) => {
     if (options.shouldHideOnClose?.()) {
       event.preventDefault();

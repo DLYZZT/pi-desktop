@@ -3,31 +3,33 @@ import {
   RIGHT_PANEL_MIN_WIDTH,
   loadRightPanelPreferredWidth,
   saveRightPanelPreferredWidth,
-} from "@/lib/layout-preferences";
-const BROWSER_PANEL_WIDTH_KEY = "pi-desktop.browser-panel-width";
+} from "./layout-preferences.ts";
+import type { RightPanelWidthKind } from "./right-panel-tools.ts";
 
-export function initialRightPanelPreferredWidth(): number {
+const widthKeys = {
+  browser: "pi-desktop.browser-panel-width",
+  terminal: "pi-desktop.terminal-panel-width",
+};
+
+export function initialRightPanelPreferredWidth(kind: RightPanelWidthKind = "files"): number {
+  const key = (kind === "browser" || kind === "terminal") && widthKeys[kind];
   try {
-    return loadRightPanelPreferredWidth(window.localStorage);
+    if (!key) return loadRightPanelPreferredWidth(window.localStorage);
+    const value = Number(window.localStorage.getItem(key));
+    if (Number.isFinite(value) && value >= RIGHT_PANEL_MIN_WIDTH) return Math.round(value);
   } catch {
-    return RIGHT_PANEL_DEFAULT_WIDTH;
+    // Storage is optional.
   }
+  return key ? 520 : RIGHT_PANEL_DEFAULT_WIDTH;
 }
 
-export function persistRightPanelPreferredWidth(width: number, browser = false): void {
+export function persistRightPanelPreferredWidth(width: number, kind: RightPanelWidthKind): void {
+  if (!Number.isFinite(width) || width < RIGHT_PANEL_MIN_WIDTH) return;
   try {
-    if (browser) window.localStorage.setItem(BROWSER_PANEL_WIDTH_KEY, String(Math.round(width)));
+    if (kind === "browser" || kind === "terminal")
+      window.localStorage.setItem(widthKeys[kind], String(Math.round(width)));
     else saveRightPanelPreferredWidth(window.localStorage, width);
   } catch {
-    // Storage can become unavailable after startup; keep the in-memory preference.
-  }
-}
-
-export function loadBrowserPanelPreferredWidth(): number {
-  try {
-    const value = Number(window.localStorage.getItem(BROWSER_PANEL_WIDTH_KEY));
-    return Number.isFinite(value) && value >= RIGHT_PANEL_MIN_WIDTH ? value : 520;
-  } catch {
-    return 520;
+    // Resizing remains useful for the current session even when persistence fails.
   }
 }

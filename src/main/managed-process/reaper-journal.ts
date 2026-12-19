@@ -4,7 +4,8 @@ import type { ManagedProcessReaperRecord } from "../../contract/processes.ts";
 
 const JOURNAL_VERSION = 2;
 const JOURNAL_MAX_BYTES = 64 * 1024;
-const RECORD_MAX_COUNT = 16;
+// 8 local terminals plus the 16 records shared by managed processes, MCP servers and Herdr views.
+const RECORD_MAX_COUNT = 24;
 
 type ReaperJournal = {
   version: 2;

@@ -1,0 +1,189 @@
+.terminal-toolbar {
+  container-type: inline-size;
+  display: flex;
+  align-items: center;
+  min-height: 38px;
+  gap: 5px;
+  padding: 0 6px;
+  background: #111a2a;
+  border-bottom: 1px solid #243247;
+  color-scheme: dark;
+}
+.terminal-tabs {
+  display: flex;
+  flex: 1;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  min-width: 0;
+}
+.terminal-toolbar button,
+.terminal-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  height: 28px;
+}
+.terminal-chip {
+  display: flex;
+  flex: none;
+  align-items: center;
+  border-radius: 6px;
+  max-width: min(220px, 100%);
+  color: #adbed2;
+}
+.terminal-chip:hover,
+.terminal-tool:hover {
+  background: #1a283e;
+  color: white;
+}
+.terminal-chip[data-selected="true"] {
+  color: #f2f7ff;
+  background: #263955;
+  box-shadow: inset 0 -2px #87baff;
+}
+.terminal-chip [role="tab"] {
+  min-width: 0;
+  padding: 0 2px 0 8px;
+  gap: 6px;
+}
+.terminal-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #8496ad;
+}
+.terminal-dot[data-running="true"] {
+  background: #4ade80;
+}
+.terminal-label,
+.terminal-directory {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.terminal-directory {
+  color: #b1c5de;
+  max-width: 48%;
+}
+.terminal-chip input {
+  background: #09101d;
+  border: 1px solid #87baff;
+  border-radius: 4px;
+  font-size: 12px;
+  width: 135px;
+  min-width: 0;
+  padding: 3px 6px;
+  color: white;
+}
+.terminal-chip .terminal-close {
+  width: 20px;
+  height: 20px;
+  margin: 0 3px;
+  flex: none;
+  font-size: 14px;
+  color: #9fb2ca;
+}
+.terminal-close:hover {
+  color: white;
+  background: #813749;
+}
+.terminal-tool {
+  flex: none;
+  width: 26px;
+}
+.terminal-toolbar .terminal-add {
+  font-size: 18px;
+}
+.terminal-toolbar button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.terminal-picker {
+  position: relative;
+}
+.terminal-picker select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.terminal-toolbar button:focus-visible,
+.terminal-picker:focus-within {
+  outline: 2px solid #93c5fd;
+  outline-offset: -2px;
+}
+.terminal-toolbar .terminal-projects {
+  width: auto;
+  padding: 0 7px;
+  font-size: 11px;
+  border: 1px solid #334155;
+  white-space: nowrap;
+}
+.terminal-projects span:last-child {
+  display: none;
+}
+@container (max-width: 390px) {
+  .terminal-projects span:first-child {
+    display: none;
+  }
+  .terminal-projects span:last-child {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+}
+.terminal-confirm {
+  margin: auto;
+  padding: 22px;
+  width: min(388px, calc(100vw - 32px));
+  background: var(--bg-panel);
+  color: var(--text);
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  box-shadow: 0 16px 72px #0004;
+}
+.terminal-confirm::backdrop {
+  background: #02061766;
+}
+.terminal-confirm h3 {
+  font-size: 16px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.terminal-confirm p {
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.6;
+  margin: 10px 0 20px;
+}
+.terminal-confirm div {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.terminal-confirm button {
+  font-size: 13px;
+  cursor: pointer;
+  padding: 6px 14px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+}
+.terminal-confirm button:hover {
+  background: var(--bg-hover);
+}
+.terminal-confirm .terminal-end {
+  color: white;
+  background: #b4232e;
+  border-color: transparent;
+}
+.terminal-confirm .terminal-end:hover {
+  background: #941b24;
+}

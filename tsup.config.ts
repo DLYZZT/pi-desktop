@@ -39,6 +39,7 @@ export default defineConfig([
       "agent-host": "src/agent-host/index.ts",
       "plugin-worker": "src/agent-host/plugin-worker.ts",
       "managed-process-worker": "src/agent-host/managed-process/worker.ts",
+      "terminal-worker": "src/agent-host/terminal/worker.ts",
       "mcp-stdio-launcher": "src/agent-host/mcp/stdio-launcher.ts",
       "mcp-runtime-fixture": "src/agent-host/mcp/runtime-fixture.ts",
     },
@@ -57,6 +58,8 @@ export default defineConfig([
       "@earendil-works/pi-mcp",
       // Keep the adjacent silk.wasm asset resolvable from the packaged dependency.
       "silk-wasm",
+      // Native module: loaded from its signed prebuild, only by terminal-worker.
+      "node-pty",
     ],
     // Preserve lazy adapter boundaries, including external SDK imports.
     splitting: true,

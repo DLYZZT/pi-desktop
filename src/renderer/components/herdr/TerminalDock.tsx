@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Terminal } from "@xterm/xterm";
-import { FitAddon } from "@xterm/addon-fit";
+import type { Terminal } from "@xterm/xterm";
+import type { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { call, subscribe } from "@/lib/api-client";
 import { copyText } from "@/lib/clipboard";
+import { createXterm } from "@/lib/xterm-setup";
 import { useI18n } from "@/i18n";
 import { runTerminalControlFlow } from "./terminal-control-flow";
 import { getTerminalViewState, terminalCloseOwnershipState, terminalFrameDisposition } from "./terminal-view-state";
@@ -227,50 +228,12 @@ export function TerminalDock({ pane, visible, expanded, onToggleExpanded, onPane
   useEffect(() => {
     const mount = mountRef.current;
     if (!mount) return;
-    const terminal = new Terminal({
-      allowProposedApi: false,
-      allowTransparency: false,
-      convertEol: false,
+    const { terminal, fit } = createXterm({
       cursorBlink: false,
       cursorInactiveStyle: "none",
-      cursorStyle: "block",
       disableStdin: true,
-      drawBoldTextInBrightColors: true,
-      fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
-      fontSize: 13,
-      letterSpacing: 0.15,
-      lineHeight: 1.22,
-      minimumContrastRatio: 5,
-      scrollback: 10_000,
-      scrollOnUserInput: true,
-      theme: {
-        background: "#09101d",
-        foreground: "#dbe7f3",
-        cursor: "#93c5fd",
-        selectionBackground: "#31577d99",
-        black: "#111827",
-        brightBlack: "#64748b",
-        blue: "#60a5fa",
-        brightBlue: "#93c5fd",
-        cyan: "#22d3ee",
-        brightCyan: "#67e8f9",
-        green: "#4ade80",
-        brightGreen: "#86efac",
-        magenta: "#c084fc",
-        brightMagenta: "#d8b4fe",
-        red: "#f87171",
-        brightRed: "#fca5a5",
-        white: "#e2e8f0",
-        brightWhite: "#f8fafc",
-        yellow: "#facc15",
-        brightYellow: "#fde047",
-      },
-      windowOptions: {},
     });
-    const fit = new FitAddon();
-    terminal.loadAddon(fit);
     terminal.open(mount);
-    const clipboardOsc = terminal.parser.registerOscHandler(52, () => true);
     terminalRef.current = terminal;
     fitRef.current = fit;
 
@@ -316,7 +279,6 @@ export function TerminalDock({ pane, visible, expanded, onToggleExpanded, onPane
       resizeObserver.disconnect();
       inputDisposable.dispose();
       scrollDisposable.dispose();
-      clipboardOsc.dispose();
       if (resizeTimerRef.current) clearTimeout(resizeTimerRef.current);
       terminal.dispose();
       terminalRef.current = null;

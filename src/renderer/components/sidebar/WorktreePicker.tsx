@@ -85,16 +85,21 @@ export function WorktreePicker({
         if (worktreePathsEqual(selectedCwd, path)) setSelectedCwd(worktreeState.projectRoot);
         onRefresh();
       } catch (e) {
-        if (!force && (e as { detail?: { dirty?: boolean } }).detail?.dirty) {
+        const detail = (e as { detail?: { dirty?: boolean; terminalCount?: number } }).detail;
+        if (!force && detail?.dirty) {
           setWtConfirmRemove(path);
           return;
         }
-        setWtError(e instanceof Error ? e.message : String(e));
+        if (detail?.terminalCount)
+          setWtError(
+            t("terminalWorktreeBusy", "This worktree still has open terminals. Close them before removing it."),
+          );
+        else setWtError(e instanceof Error ? e.message : String(e));
       } finally {
         setWtBusy(false);
       }
     },
-    [worktreeState, wtBusy, selectedCwd, setSelectedCwd, onRefresh],
+    [worktreeState, wtBusy, selectedCwd, setSelectedCwd, onRefresh, t],
   );
 
   useEffect(() => {

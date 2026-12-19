@@ -4,6 +4,7 @@ import type { HostManager } from "../main/host-manager";
 import { appendMainLog } from "../main/logger";
 import { runMcpUiChecks } from "./mcp-ui-checks";
 import { runPanelTabChecks } from "./panel-tab-checks";
+import { runTerminalChecks } from "./terminal-checks";
 import { runExecutionRecoveryChecks } from "./execution-recovery-checks";
 
 export async function runSmokeHostChecks(
@@ -782,6 +783,7 @@ export async function runSmokeHostChecks(
       }
       await runPanelTabChecks(smokeWindow);
       await runMcpUiChecks(smokeWindow, call);
+      await runTerminalChecks(smokeWindow, call, statsSessionTitle);
       if (process.env.PI_DESKTOP_EXECUTION_RECOVERY === "1") await runExecutionRecoveryChecks(manager);
       if (rendererSecurityViolation) {
         throw new Error(`Renderer security violation: ${rendererSecurityViolation}`);

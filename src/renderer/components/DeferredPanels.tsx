@@ -33,6 +33,9 @@ const LazySettingsConfig = lazy(preloadSettingsConfig);
 const LazyTerminalDock = lazy(() =>
   import("./herdr/TerminalDock").then((module) => ({ default: module.TerminalDock })),
 );
+const LazyTerminalPanel = lazy(() =>
+  import("./terminal/TerminalPanel").then((module) => ({ default: module.TerminalPanel })),
+);
 
 function PanelLoading() {
   const { t } = useI18n();
@@ -198,6 +201,14 @@ export function TerminalDock(props: ComponentProps<typeof LazyTerminalDock>) {
   return (
     <Suspense fallback={<PanelLoading />}>
       <LazyTerminalDock {...props} />
+    </Suspense>
+  );
+}
+
+export function TerminalPanel(props: ComponentProps<typeof LazyTerminalPanel>) {
+  return (
+    <Suspense fallback={<PanelLoading />}>
+      <LazyTerminalPanel {...props} />
     </Suspense>
   );
 }

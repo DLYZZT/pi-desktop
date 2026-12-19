@@ -1,3 +1,5 @@
+import { SettingRow } from "./SettingRow";
+import { TerminalSettings } from "./terminal/TerminalSettings";
 import { TranscriptNoticeSettings } from "./TranscriptNoticeSettings";
 import {
   updateStatusColor,
@@ -1146,6 +1148,10 @@ function GeneralSettings({
 
       <WindowsAgentShellSetting />
 
+      <TerminalSettings />
+
+      <div style={{ height: 1, background: "var(--border)", maxWidth: 620, margin: "28px 0" }} />
+
       <section style={{ maxWidth: 620 }}>
         <h2 style={{ margin: 0, fontSize: 14, color: "var(--text)" }}>{t("managedProcesses", "Managed processes")}</h2>
         <p style={{ margin: "6px 0 16px", fontSize: 12, lineHeight: 1.6, color: "var(--text-dim)" }}>
@@ -1410,29 +1416,6 @@ function GeneralSettings({
           </select>
         </SettingRow>
       </section>
-    </div>
-  );
-}
-
-function SettingRow({ label, controlId, children }: { label: string; controlId: string; children: React.ReactNode }) {
-  return (
-    <div
-      style={{
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: 20,
-        minHeight: 52,
-        padding: "10px 12px",
-        border: "1px solid var(--border)",
-        borderRadius: 8,
-        background: "var(--bg-panel)",
-      }}
-    >
-      <label htmlFor={controlId} style={{ fontSize: 13, color: "var(--text-muted)", cursor: "pointer" }}>
-        {label}
-      </label>
-      {children}
     </div>
   );
 }

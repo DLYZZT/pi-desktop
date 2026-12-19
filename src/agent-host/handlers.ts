@@ -19,6 +19,8 @@ import { createChannelHandlers, initializeChannels } from "./handlers/channels";
 import { createHerdrHandlers } from "./handlers/herdr";
 import { createProcessHandlers } from "./handlers/processes";
 import { createMcpHandlers } from "./handlers/mcp";
+import { createTerminalHandlers } from "./handlers/terminal";
+import { createTerminalService } from "./terminal/runtime";
 import { initializeMcpService } from "./mcp/runtime";
 export { generateSessionTitleWithFallback, applySessionNameIfEmpty } from "./handlers/agent-title";
 export { createAgentNewLockKey } from "./handlers/agent";
@@ -69,7 +71,9 @@ export function registerHandlers(server: RpcServer): () => Promise<void> {
   const managedProcesses = initializeManagedProcessService(server);
   const mcp = initializeMcpService(server),
     mcpHandlers = createMcpHandlers(mcp);
-  const worktreeHandlers = createWorktreeHandlers(managedProcesses);
+  const terminals = createTerminalService(server);
+  const terminalHandlers = createTerminalHandlers(terminals);
+  const worktreeHandlers = createWorktreeHandlers(managedProcesses, terminals);
   const sessionHandlers = createSessionHandlers({ server, managedProcesses, clearSessionEventBinding: bindings.clear });
   const herdr = initializeHerdrBridge(server, { assertAllowedPath: (target) => assertPathAllowed(target) });
   const stopHerdrToolSync = herdr.subscribeRuntime(() => syncDesktopToolsForAllSessions());
@@ -210,6 +214,14 @@ export function registerHandlers(server: RpcServer): () => Promise<void> {
     "herdr.terminal.ack": guard(herdrHandlers.terminalAck),
 
     "herdr.terminal.close": guard(herdrHandlers.terminalClose),
+
+    "terminal.create": guard(terminalHandlers.create),
+    "terminal.list": guard(terminalHandlers.list),
+    "terminal.attach": guard(terminalHandlers.attach),
+    "terminal.input": guard(terminalHandlers.input),
+    "terminal.resize": guard(terminalHandlers.resize),
+    "terminal.ack": guard(terminalHandlers.ack),
+    "terminal.close": guard(terminalHandlers.close),
 
     "host.toolchain": guard(resourceHandlers.toolchain),
 
@@ -407,6 +419,7 @@ export function registerHandlers(server: RpcServer): () => Promise<void> {
     { name: "Herdr tool sync", stop: stopHerdrToolSync },
     { name: "Herdr", stop: () => herdr.shutdown() },
     { name: "Herdr registration", stop: () => clearHerdrBridge(herdr) },
+    { name: "terminals", stop: () => terminals.shutdown() },
     { name: "managed processes", stop: () => managedProcesses.stopAll("host") },
     { name: "channels", stop: () => channelManager.shutdown() },
     { name: "file watches", stop: stopAllFileWatches },

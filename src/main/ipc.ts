@@ -299,6 +299,10 @@ export function installDesktopIpc(options: DesktopIpcOptions): void {
   });
 
   trustedOn("desktop:set-badge-count", (_event, count: number) => applyBadgeCount(count));
+  trustedOn("desktop:set-terminal-focused", (event, focused: unknown) => {
+    // macOS menu shortcuts use Command and never collide with shell keys.
+    if (typeof focused === "boolean" && process.platform !== "darwin") event.sender.setIgnoreMenuShortcuts(focused);
+  });
   trustedHandle("desktop:get-ui-state", () => loadUiState());
   trustedHandle("desktop:managed-process-capability", () => getManagedProcessCapability());
   trustedHandle("desktop:set-ui-state", async (_event, patch: unknown) => {

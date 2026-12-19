@@ -768,6 +768,7 @@ function startMainProcess(): void {
           capability,
           containmentCapability: projectProcessContainmentCapability(getProcessCapabilityInput()),
           ...(windowsManagedProcessHelper?.ok ? { windowsHelper: windowsManagedProcessHelper.descriptor } : {}),
+          terminalEnabled: loadUiState().terminalEnabled !== false,
         };
       }
       if (method === "herdr.configure") {

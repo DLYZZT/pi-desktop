@@ -12,6 +12,7 @@ import {
 import { allowFileRoot, getAllowedFileRoots, isFilePathAllowed } from "../file-access";
 import { assertPathAllowed } from "../path-authorization";
 import type { ManagedProcessService } from "../managed-process/service";
+import type { TerminalService } from "../terminal/service";
 
 type WorktreeHandlers = {
   list: NonNullable<ApiHandler["worktrees.list"]>;
@@ -20,7 +21,10 @@ type WorktreeHandlers = {
   status: NonNullable<ApiHandler["git.status"]>;
 };
 
-export function createWorktreeHandlers(managedProcesses: Pick<ManagedProcessService, "activeWithinCwd">) {
+export function createWorktreeHandlers(
+  managedProcesses: Pick<ManagedProcessService, "activeWithinCwd">,
+  terminals: Pick<TerminalService, "activeWithin">,
+) {
   return {
     list: async (params) => {
       const { projectRoot } = params as { projectRoot: string };
@@ -70,6 +74,14 @@ export function createWorktreeHandlers(managedProcesses: Pick<ManagedProcessServ
           code: "CONFLICT",
           message: "Worktree still contains active managed processes. Stop them before removing it.",
           detail: { managedProcessCount: activeProcesses.length },
+        });
+      }
+      const activeTerminals = terminals.activeWithin(body.path);
+      if (activeTerminals > 0) {
+        throw new RpcError({
+          code: "CONFLICT",
+          message: "Worktree still has open terminals. Close them before removing it.",
+          detail: { terminalCount: activeTerminals },
         });
       }
       try {

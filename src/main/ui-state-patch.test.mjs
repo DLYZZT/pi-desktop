@@ -39,6 +39,8 @@ test("renderer UI state rejects unknown fields and malformed background mode", (
   assert.throws(() => validateDesktopUiStatePatch({ window: {} }), /Unsupported UI state field/);
   assert.throws(() => validateDesktopUiStatePatch({ backgroundMode: "yes" }), /must be a boolean/);
   assert.throws(() => validateDesktopUiStatePatch({ managedProcessesEnabled: "yes" }), /must be a boolean/);
+  assert.throws(() => validateDesktopUiStatePatch({ terminalEnabled: "no" }), /must be a boolean/);
+  assert.deepEqual(validateDesktopUiStatePatch({ terminalEnabled: false }), { terminalEnabled: false });
 });
 
 test("language preference permits only supported locales across the IPC boundary", () => {

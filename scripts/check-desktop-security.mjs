@@ -104,6 +104,15 @@ const managedProcessFloodAcceptance = read("scripts/test-managed-process-flood.m
 const windowsNsisUpgradeAcceptance = read("scripts/test-windows-nsis-upgrade.mjs");
 const windowsSbomBuild = read("scripts/generate-windows-sbom.mjs");
 const windowsSbomVerify = read("scripts/verify-windows-sbom.mjs");
+const terminalContract = read("src/contract/terminal.ts");
+const terminalCreateParams = /interface TerminalCreateParams \{([^}]*)\}/u.exec(terminalContract)?.[1] ?? "";
+const terminalHandlers = read("src/agent-host/handlers/terminal.ts");
+const xtermSetup = read("src/renderer/lib/xterm-setup.ts");
+const sourceFiles = fs
+  .readdirSync(path.join(root, "src"), { recursive: true })
+  .map((file) => String(file).replaceAll("\\", "/"))
+  .filter((file) => /\.tsx?$/u.test(file));
+const importersOf = (pattern) => sourceFiles.filter((file) => pattern.test(read(`src/${file}`)));
 const packageDesktop = read("scripts/package-desktop.mjs");
 const thirdPartyNotices = read("THIRD_PARTY_NOTICES.md");
 const reaperJournal = read("src/main/managed-process/reaper-journal.ts");
@@ -256,7 +265,7 @@ const checks = [
       windowsHelperWin32.includes("SetFileSecurityW") &&
       windowsHelperWin32.includes("FILE_ATTRIBUTE_REPARSE_POINT") &&
       reaperJournal.includes("JOURNAL_MAX_BYTES = 64 * 1024") &&
-      reaperJournal.includes("RECORD_MAX_COUNT = 16"),
+      reaperJournal.includes("RECORD_MAX_COUNT = 24"),
     "Windows managed processes must use a fixed verified helper path, never taskkill /T, and retain bounded protected-DACL reparse-aware journals",
   ],
   [
@@ -804,6 +813,32 @@ const checks = [
       !browserTools.includes('"browser_page_code_set_enabled"') &&
       browserSnippets.includes("assertSnippetSafe"),
     "sealed replay data must be short-lived Main memory and Agent tools must not mutate the snippet library",
+  ],
+  [
+    importersOf(/(?:from|import\(|require\()\s*["']node-pty["']/u).join() === "agent-host/terminal/worker.ts" &&
+      terminalCreateParams
+        .match(/\w+(?=\??:)/gu)
+        ?.sort()
+        .join() === "cols,cwd,projectRoot,rows" &&
+      terminalHandlers.includes('exactParams(value, ["cwd", "projectRoot", "cols", "rows"])'),
+    "only the terminal worker may load node-pty, and the Renderer must not choose a terminal's executable, arguments or environment",
+  ],
+  [
+    importersOf(/terminal\/(?:service|runtime|session|launch)["']/u).every((file) =>
+      ["agent-host/handlers.ts", "agent-host/handlers/terminal.ts", "agent-host/handlers/worktrees.ts"].includes(file),
+    ) && xtermSetup.includes("registerOscHandler(52, () => true)"),
+    "local terminals must stay unreachable from Agent tools and IM channels, and programs must not write the clipboard",
+  ],
+  [
+    /^npmRebuild: false$/mu.test(electronBuilderConfig) &&
+      parse(electronBuilderConfig).asarUnpack.includes("node_modules/node-pty/**") &&
+      ["mac:darwin", "win:win32", "linux:linux"].every((entry) => {
+        const [section, platform] = entry.split(":");
+        return parse(electronBuilderConfig)[section].files.includes(
+          `!node_modules/node-pty/prebuilds/!(${platform}-\${arch})/**`,
+        );
+      }),
+    "packages must ship the locked node-pty prebuild of their own target outside the asar",
   ],
 ];
 

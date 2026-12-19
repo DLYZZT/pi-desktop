@@ -86,6 +86,9 @@ if (typeof preloadLocation === "string" && isTrustedPreloadLocation(preloadLocat
     setBadgeCount: (n) => {
       ipcRenderer.send("desktop:set-badge-count", n);
     },
+    setTerminalFocused: (focused) => {
+      ipcRenderer.send("desktop:set-terminal-focused", focused);
+    },
     getUiState: () => ipcRenderer.invoke("desktop:get-ui-state"),
     getManagedProcessCapability: () => ipcRenderer.invoke("desktop:managed-process-capability"),
     setUiState: (patch) => ipcRenderer.invoke("desktop:set-ui-state", patch),

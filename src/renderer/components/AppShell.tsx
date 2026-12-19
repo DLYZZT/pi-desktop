@@ -1,8 +1,4 @@
-import {
-  initialRightPanelPreferredWidth,
-  persistRightPanelPreferredWidth,
-  loadBrowserPanelPreferredWidth,
-} from "@/lib/panel-preferences";
+import { initialRightPanelPreferredWidth, persistRightPanelPreferredWidth } from "@/lib/panel-preferences";
 import { useSessionList } from "@/hooks/useSessionList";
 import { call, subscribe } from "@/lib/api-client";
 import {
@@ -22,23 +18,21 @@ import { BranchNavigator } from "./BranchNavigator";
 import type { SessionBranchNavigation } from "@/lib/branch-navigator-model";
 import { SessionInfoPanel } from "./SessionInfoPanel";
 import { SessionPresentationStore } from "@/lib/session-presentation-store";
-import { FileExplorer } from "./FileExplorer";
-import { FileViewer } from "./FileViewer";
 import { TabBar } from "./TabBar";
 import {
-  RightPanelHome,
+  RightPanelCountBadge,
   RightPanelToolIcon,
   RightPanelToolTab,
   usePanelTabStrip,
+  useRightPanelToolCopy,
   type RightPanelToolKind,
 } from "./RightPanelTabs";
+import { RightPanelContent, useRunningTerminalCount } from "./RightPanelContent";
 import type { SettingsTab } from "./SettingsConfig";
-import { preloadSettingsConfig, scheduleSettingsConfigPreload, SettingsConfig, TerminalDock } from "./DeferredPanels";
+import { preloadSettingsConfig, scheduleSettingsConfigPreload, SettingsConfig } from "./DeferredPanels";
 import { useMcpSettingsRequests } from "../hooks/useMcpSettingsRequests";
 import { QuickChannelBinding } from "./channels/QuickChannelBinding";
-import { BrowserDock } from "./browser/BrowserDock";
 import { BrowserAuthorizationDialog } from "./browser/BrowserAuthorizationDialog";
-import { ProcessPanel } from "./ProcessPanel";
 import { useTheme } from "@/hooks/useTheme";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useI18n } from "@/i18n";
@@ -48,6 +42,16 @@ import { formatNumber } from "@/lib/locale-format";
 import { beginSessionLoadTrace } from "@/lib/session-performance";
 import { PANEL_HOME_TAB_ID, reduceFileTabState } from "@/lib/file-tab-state";
 import { initialRightPanelTabState, usePersistedRightPanelTools, useProjectPanelTabs } from "@/hooks/useRightPanelTabs";
+import {
+  BROWSER_TAB_ID,
+  EXPLORER_TAB_ID,
+  HERDR_TERMINAL_TAB_ID,
+  PROCESSES_TAB_ID,
+  TERMINAL_TAB_ID,
+  RIGHT_PANEL_TOOL_IDS,
+  rightPanelWidthKind,
+  type RightPanelWidthKind,
+} from "@/lib/right-panel-tools";
 import { readSessionIdFromSearch, routerCompat } from "@/lib/router-compat";
 import { SessionProfiler } from "./SessionProfiler";
 import { buildAtMentionText } from "@/lib/file-fuzzy";
@@ -71,16 +75,6 @@ import { isManagedProcessActiveState } from "@contract/processes";
 import { QuickHerdrFleet } from "./herdr/QuickHerdrFleet";
 import type { HerdrPane } from "@contract/herdr";
 
-const EXPLORER_TAB_ID = "explorer";
-const BROWSER_TAB_ID = "browser";
-const PROCESSES_TAB_ID = "processes";
-const HERDR_TERMINAL_TAB_ID = "herdr-terminal";
-const RIGHT_PANEL_TOOL_IDS: RightPanelToolKind[] = [
-  EXPLORER_TAB_ID,
-  BROWSER_TAB_ID,
-  PROCESSES_TAB_ID,
-  HERDR_TERMINAL_TAB_ID,
-];
 const HERDR_TERMINAL_PANEL_RATIO = 0.55;
 const HERDR_TERMINAL_EXPANDED_RATIO = 0.72;
 const EMPTY_CHANNELS: ChannelsSnapshot = { accounts: [], statuses: [], pairings: [], bindings: [], activities: [] };
@@ -189,7 +183,7 @@ export function AppShell({
     setSidebarOpen((open) => !open);
   }, [isMobile]);
 
-  // Right panel — file tabs only
+  // Right panel tools and file tabs
   const [{ tools: openToolTabs, tabs: fileTabs, activeTabId: activeFileTabId }, dispatchFileTab] = useReducer(
     reduceFileTabState,
     RIGHT_PANEL_TOOL_IDS,
@@ -201,10 +195,11 @@ export function AppShell({
     getRightPanelWidthBounds(window.innerWidth, sidebarOpen),
   );
   const rightPanelPreferredWidthRef = useRef(RIGHT_PANEL_DEFAULT_WIDTH);
-  const rightPanelKindRef = useRef<"files" | "browser" | "processes" | "terminal">("files");
+  const rightPanelKindRef = useRef<RightPanelWidthKind>("files");
   const [herdrTerminalPane, setHerdrTerminalPane] = useState<HerdrPane | null>(null);
   const [herdrTerminalExpanded, setHerdrTerminalExpanded] = useState(false);
   const herdrTerminalRestoreRef = useRef<{ width: number; sidebarOpen: boolean } | null>(null);
+  const terminalCount = useRunningTerminalCount();
   const [managedProcessCount, setManagedProcessCount] = useState(0);
   const [managedProcessAttention, setManagedProcessAttention] = useState(false);
   const [rightPanelWidth, setRightPanelWidth] = useState(() => {
@@ -215,7 +210,7 @@ export function AppShell({
   const [rightPanelResizing, setRightPanelResizing] = useState(false);
   const rightPanelResizeCleanupRef = useRef<(() => void) | null>(null);
   const rightPanelMaxRatio =
-    activeFileTabId === HERDR_TERMINAL_TAB_ID
+    rightPanelWidthKind(activeFileTabId) === "terminal"
       ? herdrTerminalExpanded
         ? HERDR_TERMINAL_EXPANDED_RATIO
         : HERDR_TERMINAL_PANEL_RATIO
@@ -290,7 +285,7 @@ export function AppShell({
         rightPanelResizeCleanupRef.current = null;
         if (commit && didResize && !herdrTerminalExpanded && finalWidth >= RIGHT_PANEL_MIN_WIDTH) {
           rightPanelPreferredWidthRef.current = finalWidth;
-          persistRightPanelPreferredWidth(finalWidth, activeFileTabId === BROWSER_TAB_ID);
+          persistRightPanelPreferredWidth(finalWidth, rightPanelWidthKind(activeFileTabId));
         }
       };
       const handlePointerUp = () => cleanup(true);
@@ -311,23 +306,10 @@ export function AppShell({
 
   useEffect(() => {
     if (isMobile) return;
-    const nextKind =
-      activeFileTabId === BROWSER_TAB_ID
-        ? "browser"
-        : activeFileTabId === PROCESSES_TAB_ID
-          ? "processes"
-          : activeFileTabId === HERDR_TERMINAL_TAB_ID
-            ? "terminal"
-            : "files";
+    const nextKind = rightPanelWidthKind(activeFileTabId);
     if (rightPanelKindRef.current === nextKind) return;
-    persistRightPanelPreferredWidth(rightPanelPreferredWidthRef.current, rightPanelKindRef.current === "browser");
     rightPanelKindRef.current = nextKind;
-    const preferred =
-      nextKind === "browser"
-        ? loadBrowserPanelPreferredWidth()
-        : nextKind === "terminal"
-          ? Math.max(520, initialRightPanelPreferredWidth())
-          : initialRightPanelPreferredWidth();
+    const preferred = initialRightPanelPreferredWidth(nextKind);
     rightPanelPreferredWidthRef.current = preferred;
     const maxRatio = nextKind === "terminal" ? HERDR_TERMINAL_PANEL_RATIO : undefined;
     setRightPanelBounds(getRightPanelWidthBounds(window.innerWidth, sidebarOpen, maxRatio));
@@ -449,7 +431,7 @@ export function AppShell({
       setRightPanelWidth(nextWidth);
       if (!herdrTerminalExpanded && nextWidth >= RIGHT_PANEL_MIN_WIDTH) {
         rightPanelPreferredWidthRef.current = nextWidth;
-        persistRightPanelPreferredWidth(nextWidth, activeFileTabId === BROWSER_TAB_ID);
+        persistRightPanelPreferredWidth(nextWidth, rightPanelWidthKind(activeFileTabId));
       }
     },
     [activeFileTabId, herdrTerminalExpanded, isMobile, rightPanelMaxRatio, rightPanelWidth, sidebarOpen],
@@ -458,7 +440,7 @@ export function AppShell({
   const restoreHerdrTerminalLayout = useCallback(() => {
     const restore = herdrTerminalRestoreRef.current;
     const restoreSidebar = restore?.sidebarOpen ?? sidebarOpen;
-    const restoreWidth = restore?.width ?? Math.max(520, initialRightPanelPreferredWidth());
+    const restoreWidth = restore?.width ?? initialRightPanelPreferredWidth("terminal");
     herdrTerminalRestoreRef.current = null;
     setHerdrTerminalExpanded(false);
     setSidebarOpen(restoreSidebar);
@@ -737,36 +719,25 @@ export function AppShell({
   const showPlaceholder = initialSessionRestored && !showChat;
 
   const activeFileTab = fileTabs.find((t) => t.id === activeFileTabId) ?? null;
-  const rightPanelToolLabels: Record<RightPanelToolKind, string> = {
-    [EXPLORER_TAB_ID]: t("explorer", "Explorer"),
-    [BROWSER_TAB_ID]: t("browser", "Browser"),
-    [PROCESSES_TAB_ID]: t("processes", "Processes"),
-    [HERDR_TERMINAL_TAB_ID]: t("herdrTerminal", "Herdr Terminal"),
-  };
-  const rightPanelToolDescriptions: Record<RightPanelToolKind, string> = {
-    [EXPLORER_TAB_ID]: t("panelHomeExplorerHint", "Browse the project's files and open them in tabs."),
-    [BROWSER_TAB_ID]: t("panelHomeBrowserHint", "Built-in browser shared with the agent's browser tools."),
-    [PROCESSES_TAB_ID]: t("panelHomeProcessesHint", "Dev servers and watchers started for this project."),
-    [HERDR_TERMINAL_TAB_ID]: t("panelHomeHerdrHint", "Watch or take over a Herdr agent pane."),
-  };
+  const { labels: rightPanelToolLabels } = useRightPanelToolCopy();
+  const terminalBadge = terminalCount > 0 ? <RightPanelCountBadge>{terminalCount}</RightPanelCountBadge> : undefined;
+  const panelAction = rightPanelOpen
+    ? t("hideToolsPanel", "Hide tools panel")
+    : t("showToolsPanel", "Show tools panel");
+  const panelHint = [
+    panelAction,
+    t("toolsPanelHint", "Files, browser, terminal and processes"),
+    terminalCount
+      ? t("terminalRunningCount", "{count} running terminal(s)").replace("{count}", String(terminalCount))
+      : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const processBadge =
     managedProcessCount > 0 || managedProcessAttention ? (
-      <span
-        style={{
-          minWidth: 16,
-          height: 16,
-          padding: "0 4px",
-          display: "inline-grid",
-          placeItems: "center",
-          borderRadius: 8,
-          background: managedProcessAttention ? "#dc2626" : "var(--accent)",
-          color: "white",
-          fontSize: 9,
-          fontWeight: 700,
-        }}
-      >
+      <RightPanelCountBadge alert={managedProcessAttention}>
         {managedProcessCount > 0 ? managedProcessCount : "!"}
-      </span>
+      </RightPanelCountBadge>
     ) : undefined;
   const explorerCwd = activeCwd ?? selectedSession?.cwd ?? newSessionCwd;
 
@@ -1349,7 +1320,9 @@ export function AppShell({
                   kind={toolId as RightPanelToolKind}
                   label={rightPanelToolLabels[toolId as RightPanelToolKind]}
                   active={activeFileTabId === toolId}
-                  badge={toolId === PROCESSES_TAB_ID ? processBadge : undefined}
+                  badge={
+                    toolId === PROCESSES_TAB_ID ? processBadge : toolId === TERMINAL_TAB_ID ? terminalBadge : undefined
+                  }
                   onSelect={() => dispatchFileTab({ type: "select", tabId: toolId })}
                   onClose={() => handleCloseFileTab(toolId)}
                 />
@@ -1410,79 +1383,43 @@ export function AppShell({
             )}
           </div>
 
-          {/* Browser, Explorer, Processes or file content */}
+          {/* Selected tool, file or home page */}
           <div style={{ flex: 1, overflow: "hidden" }}>
-            {activeFileTabId === BROWSER_TAB_ID ? (
-              <BrowserDock
-                visible={rightPanelOpen && !settingsOpen && !browserAuthorization}
-                ownerSessionId={selectedSession?.id ?? null}
-              />
-            ) : activeFileTabId === PROCESSES_TAB_ID ? (
-              <ProcessPanel
-                onActiveCountChange={setManagedProcessCount}
-                onOpenBrowser={() => dispatchFileTab({ type: "openTool", toolId: BROWSER_TAB_ID })}
-              />
-            ) : activeFileTabId === HERDR_TERMINAL_TAB_ID ? (
-              <TerminalDock
-                pane={herdrTerminalPane}
-                visible={rightPanelOpen && !settingsOpen && !browserAuthorization}
-                expanded={herdrTerminalExpanded}
-                onToggleExpanded={toggleHerdrTerminalExpanded}
-                onPaneUnavailable={() => setHerdrTerminalPane(null)}
-              />
-            ) : activeFileTabId === EXPLORER_TAB_ID ? (
-              explorerCwd ? (
-                <div style={{ height: "100%", overflowY: "auto", overflowX: "hidden", paddingTop: 4 }}>
-                  <FileExplorer
-                    cwd={explorerCwd}
-                    onOpenFile={handleOpenFile}
-                    refreshKey={explorerRefreshKey}
-                    onAtMention={handleAtMention}
-                  />
-                </div>
-              ) : (
-                <div
-                  style={{
-                    height: "100%",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    color: "var(--text-dim)",
-                    fontSize: 12,
-                  }}
-                >
-                  {t("selectProjectToBrowseFiles", "Select a project to browse files")}
-                </div>
-              )
-            ) : activeFileTab?.filePath ? (
-              <FileViewer
-                key={activeFileTab.id ?? activeFileTab.filePath}
-                filePath={activeFileTab.filePath}
-                cwd={activeCwd ?? undefined}
-                sourceSessionId={activeFileTab.sourceSessionId}
-              />
-            ) : (
-              <RightPanelHome
-                items={RIGHT_PANEL_TOOL_IDS.map((kind) => ({
-                  kind,
-                  label: rightPanelToolLabels[kind],
-                  description: rightPanelToolDescriptions[kind],
-                  open: openToolTabs.includes(kind),
-                  badge: kind === PROCESSES_TAB_ID ? processBadge : undefined,
-                }))}
-                onOpen={openRightPanelTool}
-              />
-            )}
+            <RightPanelContent
+              activeTabId={activeFileTabId}
+              activeFileTab={activeFileTab}
+              openTools={openToolTabs}
+              visible={rightPanelOpen && !settingsOpen && !browserAuthorization}
+              ownerSessionId={selectedSession?.id ?? null}
+              explorerCwd={explorerCwd ?? null}
+              projectRoot={activeProjectRoot}
+              fileCwd={activeCwd ?? undefined}
+              explorer={{
+                onOpenFile: handleOpenFile,
+                refreshKey: explorerRefreshKey,
+                onAtMention: handleAtMention,
+              }}
+              herdrTerminal={{
+                pane: herdrTerminalPane,
+                expanded: herdrTerminalExpanded,
+                onToggleExpanded: toggleHerdrTerminalExpanded,
+                onPaneUnavailable: () => setHerdrTerminalPane(null),
+              }}
+              processBadge={processBadge}
+              terminalBadge={terminalBadge}
+              onProcessCountChange={setManagedProcessCount}
+              onOpenTool={openRightPanelTool}
+            />
           </div>
         </div>
       </div>
-      {/* File panel toggle — always visible at top-right */}
+      {/* Tools panel toggle — always visible at top-right */}
       <button
         aria-controls="workspace-right-panel"
         aria-expanded={rightPanelOpen}
         onClick={handleRightPanelToggle}
-        title={rightPanelOpen ? t("hideFilePanel", "Hide file panel") : t("showFilePanel", "Show file panel")}
-        aria-label={rightPanelOpen ? t("hideFilePanel", "Hide file panel") : t("showFilePanel", "Show file panel")}
+        title={panelHint}
+        aria-label={panelHint}
         style={{
           position: "fixed",
           top: 0,
@@ -1522,6 +1459,9 @@ export function AppShell({
           <rect x="3" y="3" width="18" height="18" rx="2" />
           <line x1="15" y1="3" x2="15" y2="21" />
         </svg>
+        {(!rightPanelOpen || !openToolTabs.includes(TERMINAL_TAB_ID)) && terminalBadge && (
+          <span style={{ position: "absolute", top: 0, right: 0, display: "flex" }}>{terminalBadge}</span>
+        )}
       </button>
       {settingsOpen && (
         <SettingsConfig

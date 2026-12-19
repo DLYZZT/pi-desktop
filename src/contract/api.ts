@@ -72,6 +72,7 @@ import type {
   HerdrDiagnostics,
 } from "./herdr";
 
+import type { TerminalAttachResult, TerminalCreateParams, TerminalInfo, TerminalOutput } from "./terminal";
 import type { PiRuntimeProbeResult } from "./runtime";
 import type { CredentialMutationOptions } from "./auth";
 import type { ExecutionHistoryPage, ExecutionQuery, ExecutionContentChunk } from "./executions";
@@ -185,6 +186,18 @@ export interface Api {
   };
   "herdr.terminal.ack": { params: { terminalId: string; seq: number }; result: { ok: true } };
   "herdr.terminal.close": { params: { terminalId: string; release: boolean }; result: { ok: true } };
+
+  // Local user terminals (Desktop window only; never an Agent tool)
+  "terminal.create": { params: TerminalCreateParams; result: TerminalInfo };
+  "terminal.list": { params: void; result: { terminals: TerminalInfo[] } };
+  "terminal.attach": {
+    params: { terminalId: string } | { terminalId: string; cols: number; rows: number };
+    result: TerminalAttachResult;
+  };
+  "terminal.input": { params: { terminalId: string; bytes: Uint8Array }; result: { accepted: true } };
+  "terminal.resize": { params: { terminalId: string; cols: number; rows: number }; result: { accepted: true } };
+  "terminal.ack": { params: { terminalId: string; seq: number }; result: { ok: true } };
+  "terminal.close": { params: { terminalId: string }; result: { ok: true } };
 
   // Managed background processes (trusted Renderer control surface)
   "processes.list": {
@@ -624,6 +637,8 @@ export interface Streams {
   "herdr.fleet": HerdrFleetSnapshot;
   "herdr.terminal.frame": HerdrTerminalFrame;
   "herdr.terminal.status": HerdrTerminalStatus;
+  "terminal.output": TerminalOutput;
+  "terminal.status": TerminalInfo;
 }
 
 export type ApiMethod = keyof Api;

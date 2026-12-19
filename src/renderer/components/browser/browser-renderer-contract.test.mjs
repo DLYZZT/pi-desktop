@@ -17,10 +17,12 @@ const mainProcess = read(new URL("../../../main/main.ts", import.meta.url));
 const mainWindow = read(new URL("../../../main/window.ts", import.meta.url));
 
 test("Browser remains a fixed right-panel resource and hides its native surface behind Settings", () => {
-  assert.match(appShell, /const BROWSER_TAB_ID = "browser"/);
-  assert.match(appShell, /t\("browser", "Browser"\)/);
+  const component = (file) => fs.readFileSync(new URL(file, import.meta.url), "utf8");
+  assert.match(component("../../lib/right-panel-tools.ts"), /const BROWSER_TAB_ID = "browser"/);
+  assert.match(component("../RightPanelTabs.tsx"), /t\("browser", "Browser"\)/);
+  assert.match(component("../RightPanelContent.tsx"), /<BrowserDock visible=\{visible\}/);
   assert.match(appShell, /rightPanelOpen && !settingsOpen && !browserAuthorization/);
-  assert.match(appShell, /persistRightPanelPreferredWidth\(finalWidth, activeFileTabId === BROWSER_TAB_ID\)/);
+  assert.match(appShell, /persistRightPanelPreferredWidth\(finalWidth, rightPanelWidthKind\(activeFileTabId\)\)/);
 });
 
 test("BrowserDock synchronizes native bounds, visibility, session ownership, and tool-result navigation", () => {

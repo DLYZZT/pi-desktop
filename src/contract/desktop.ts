@@ -125,6 +125,8 @@ export interface DesktopUiState {
   language?: AppLanguage;
   backgroundMode?: boolean;
   managedProcessesEnabled?: boolean;
+  /** Local terminals are available unless the user turned them off. */
+  terminalEnabled?: boolean;
   chatAppearance?: ChatAppearancePreferences;
   herdrSettings?: HerdrSettings;
 }
@@ -161,6 +163,8 @@ export interface PiBridge {
   releaseHtmlPreview: (previewUrl: string) => Promise<void>;
   notifyAgentEnd: (payload: { sessionId: string; title?: string }) => void;
   setBadgeCount: (n: number) => void;
+  /** While a terminal has focus, menu accelerators such as Ctrl+W belong to the shell. */
+  setTerminalFocused: (focused: boolean) => void;
   getUiState: () => Promise<DesktopUiState>;
   getManagedProcessCapability: () => Promise<ManagedProcessCapability>;
   setUiState: (patch: DesktopUiStatePatch) => Promise<void>;

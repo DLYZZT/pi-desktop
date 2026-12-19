@@ -460,9 +460,12 @@ test("worktree creation keeps project identity and dirty removal requires the ex
     path: "/project-feature",
     force: false,
   });
+  await fixture.failRpc("worktrees.remove", "CONFLICT", "Host message", { terminalCount: 1 });
+  assert.match(JSON.stringify(fixture.renderer.toJSON()), /still has open terminals. Close them/);
+  await fixture.click("Remove worktree checkout /project-feature; the branch is kept");
   await fixture.failRpc("worktrees.remove", "CONFLICT", "Dirty checkout", { dirty: true });
   assert.match(JSON.stringify(fixture.renderer.toJSON()), /Uncommitted changes. Force remove checkout/);
-  assert.equal(fixture.mutations.filter((request) => request.method === "worktrees.remove").length, 1);
+  assert.equal(fixture.mutations.filter((request) => request.method === "worktrees.remove").length, 2);
   await fixture.click("Force");
   assert.equal(fixture.next("worktrees.remove").params.force, true);
   entries = entries.slice(0, 1);
