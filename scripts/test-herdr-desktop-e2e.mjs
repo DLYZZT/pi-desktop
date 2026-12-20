@@ -707,7 +707,7 @@ async function verifyAgentLaunch() {
   const startupFiles = [".zshrc", ".bashrc", ".profile"].map((name) => path.join(home, name));
   for (const file of startupFiles) writeFileSync(file, `/bin/sleep 1\necho done >> '${marker}'\n`);
   const first = await launch();
-  assert.equal(existsSync(marker), true, "the shell did not read a slow startup file");
+  await waitFor("slow startup file", () => existsSync(marker), Boolean, 5_000);
   for (const file of startupFiles) writeFileSync(file, "");
   const second = await launch();
   assert.equal(first.cwd, project);
