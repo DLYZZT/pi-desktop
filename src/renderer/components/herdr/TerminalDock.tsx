@@ -644,8 +644,9 @@ export function TerminalDock({
       ? herdrRuntimeStatusLabel(runtime.status, t)
       : t("terminalStateClosed", "Disconnected");
   const detail = [
-    directory ? getFileName(directory) : t("herdrTerminalViewport", "Herdr terminal viewport"),
+    pane?.agent?.kind ?? label,
     paneId,
+    directory ? getFileName(directory) : t("herdrTerminalViewport", "Herdr terminal viewport"),
   ].join(" · ");
 
   return (

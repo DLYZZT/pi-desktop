@@ -62,7 +62,7 @@ export async function runTerminalChecks(win: BrowserWindow, call: Call, projectS
   await reload();
   assert.deepEqual((await call<Terminals>("terminal.list")).terminals, [], "no shell may start before the tab is used");
   await page(`await openTab();
-    const button = await until(() => [...panel().querySelectorAll('button')].at(-1), 'Terminal introduction is missing');
+    const button = await until(() => panel().querySelector('[data-terminal-open]'), 'Terminal introduction is missing');
     button.click();
     await until(() => panel().querySelector('.xterm-rows'), 'Terminal did not start');
     await until(() => screen().trim(), 'Shell printed no prompt');`);

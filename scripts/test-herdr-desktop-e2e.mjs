@@ -580,6 +580,7 @@ async function captureNotifications() {
   await mainCdp.evaluate(`(() => {
     const { BrowserWindow, Notification } = process.mainModule.require("electron");
     globalThis.__notifications = [];
+    Object.defineProperty(Notification, "isSupported", { value: () => true, configurable: true });
     Notification.prototype.show = function () { globalThis.__notifications.push(this); };
     globalThis.__window = () => BrowserWindow.getAllWindows()[0];
   })()`);
