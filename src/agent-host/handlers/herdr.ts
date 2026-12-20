@@ -1,6 +1,7 @@
 import type { ApiHandler } from "../../contract/rpc";
 import type { HerdrSettings } from "../../contract/herdr";
 import { HerdrBridgeError } from "../herdr/errors";
+import { createAgentPanePreparer } from "../herdr/launch";
 import type { initializeHerdrBridge } from "../herdr/runtime";
 import { assertPathAllowed } from "../path-authorization";
 
@@ -29,6 +30,7 @@ type HerdrHandlers = {
   workspaceCreate: NonNullable<ApiHandler["herdr.workspace.create"]>;
   paneSplit: NonNullable<ApiHandler["herdr.pane.split"]>;
   paneRead: NonNullable<ApiHandler["herdr.pane.read"]>;
+  agentPrepare: NonNullable<ApiHandler["herdr.agent.prepare"]>;
   agentStart: NonNullable<ApiHandler["herdr.agent.start"]>;
   agentPrompt: NonNullable<ApiHandler["herdr.agent.prompt"]>;
   agentSendKeys: NonNullable<ApiHandler["herdr.agent.sendKeys"]>;
@@ -52,6 +54,7 @@ export function createHerdrHandlers(
     | "getDiagnostics"
     | "refreshSnapshot"
     | "createWorkspace"
+    | "createTab"
     | "splitPane"
     | "readPane"
     | "startAgent"
@@ -64,6 +67,7 @@ export function createHerdrHandlers(
   >,
   herdrCall: <T>(operation: () => T | Promise<T>) => Promise<T>,
 ) {
+  const prepareAgentPane = createAgentPanePreparer(herdr, (target) => assertPathAllowed(target));
   return {
     runtimeGet: (params) =>
       herdrCall(() => {
@@ -159,6 +163,13 @@ export function createHerdrHandlers(
           maxBytes?: number;
         };
         return herdr.readPane(body.paneId!, body.maxBytes);
+      });
+    },
+
+    agentPrepare: (params) => {
+      return herdrCall(() => {
+        const body = assertHerdrParamKeys(params, ["cwd", "kind"]);
+        return prepareAgentPane(body.cwd, body.kind);
       });
     },
 

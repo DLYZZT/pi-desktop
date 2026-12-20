@@ -71,7 +71,7 @@ export const enUS: Record<string, string> = {
   agentRunningStatus: "Agent running",
   confirm: "Confirm",
   herdrCloseAgentPaneMessage:
-    "Close the {agentKind} Agent by closing pane {paneId}? Herdr v0.8.2 cannot stop only the Agent; the pane and every process in it will terminate.",
+    "Close the {agentKind} Agent by closing pane {paneId}? Herdr v0.9.5 cannot stop only the Agent; the pane and every process in it will terminate.",
   herdrCloseAgentPaneTitle: "Close Herdr Agent pane",
   herdrClosePaneMessage:
     "Close pane {target}? This will terminate its shell, Agent, and other processes. This cannot be undone by Pi Desktop.",
@@ -79,7 +79,6 @@ export const enUS: Record<string, string> = {
   herdrCloseWorkspaceMessage:
     "Close workspace {target}? This will terminate {paneCount} pane(s) and all processes in them. This cannot be undone by Pi Desktop.",
   herdrCloseWorkspaceTitle: "Close Herdr workspace",
-  herdrTerminal: "Herdr Terminal",
   extensionRequest: "Extension request",
   agentEventStreamConnectFailed: "Failed to connect to the agent event stream. Please try again.",
   agentEventStreamTimeout: "Timed out connecting to the agent event stream. Please try again.",
@@ -279,7 +278,6 @@ export const enUS: Record<string, string> = {
   panelHomeExplorerHint: "Browse the project's files and open them in tabs.",
   panelHomeBrowserHint: "Built-in browser shared with the agent's browser tools.",
   panelHomeProcessesHint: "Dev servers and watchers started for this project.",
-  panelHomeHerdrHint: "Watch or take over a Herdr agent pane.",
   projectCount: "{count} projects",
   pinnedSessions: "Pinned",
   pinSession: "Pin",
@@ -359,14 +357,13 @@ export const zhCN: Record<string, string> = {
   agentRunningStatus: "Agent 运行中",
   confirm: "确认",
   herdrCloseAgentPaneMessage:
-    "通过关闭 pane {paneId} 来终止 {agentKind} Agent？Herdr v0.8.2 无法只停止 Agent；该 pane 及其中全部进程都会终止。",
+    "通过关闭 pane {paneId} 来终止 {agentKind} Agent？Herdr v0.9.5 无法只停止 Agent；该 pane 及其中全部进程都会终止。",
   herdrCloseAgentPaneTitle: "关闭 Herdr Agent 所在 pane",
   herdrClosePaneMessage: "关闭 pane“{target}”？这将终止其中的 shell、Agent 和其他进程。Pi Desktop 无法撤销此操作。",
   herdrClosePaneTitle: "关闭 Herdr pane",
   herdrCloseWorkspaceMessage:
     "关闭工作区“{target}”？这将终止其中 {paneCount} 个 pane 及其全部进程。Pi Desktop 无法撤销此操作。",
   herdrCloseWorkspaceTitle: "关闭 Herdr 工作区",
-  herdrTerminal: "Herdr 终端",
   extensionRequest: "扩展请求",
   agentEventStreamConnectFailed: "连接 Agent 事件流失败，请重试。",
   agentEventStreamTimeout: "连接 Agent 事件流超时，请重试。",
@@ -560,7 +557,6 @@ export const zhCN: Record<string, string> = {
   panelHomeExplorerHint: "浏览项目文件，并在标签页中打开。",
   panelHomeBrowserHint: "内置浏览器，与 Agent 的浏览器工具共用。",
   panelHomeProcessesHint: "为项目启动的开发服务器和监听进程。",
-  panelHomeHerdrHint: "查看或接管 Herdr 中的 Agent 窗格。",
   projectCount: "{count} 个项目",
   pinnedSessions: "已置顶",
   pinSession: "置顶",
@@ -640,7 +636,7 @@ export const zhTW: Record<string, string> = {
   agentRunningStatus: "Agent 執行中",
   confirm: "確認",
   herdrCloseAgentPaneMessage:
-    "要關閉 pane {paneId} 以終止 {agentKind} Agent 嗎？Herdr v0.8.2 無法只停止 Agent；該 pane 及其中的所有程序都會被終止。",
+    "要關閉 pane {paneId} 以終止 {agentKind} Agent 嗎？Herdr v0.9.5 無法只停止 Agent；該 pane 及其中的所有程序都會被終止。",
   herdrCloseAgentPaneTitle: "關閉 Herdr Agent 所在的 pane",
   herdrClosePaneMessage:
     "要關閉 pane「{target}」嗎？這將終止其中的 shell、Agent 與其他程序。Pi Desktop 無法復原此操作。",
@@ -648,7 +644,6 @@ export const zhTW: Record<string, string> = {
   herdrCloseWorkspaceMessage:
     "要關閉工作區「{target}」嗎？這將終止其中的 {paneCount} 個 pane 及所有程序。Pi Desktop 無法復原此操作。",
   herdrCloseWorkspaceTitle: "關閉 Herdr 工作區",
-  herdrTerminal: "Herdr 終端機",
   extensionRequest: "擴充要求",
   agentEventStreamConnectFailed: "連線 Agent 事件流失敗，請重試。",
   agentEventStreamTimeout: "連線 Agent 事件流逾時，請重試。",
@@ -842,7 +837,6 @@ export const zhTW: Record<string, string> = {
   panelHomeExplorerHint: "瀏覽專案檔案，並在分頁中開啟。",
   panelHomeBrowserHint: "內建瀏覽器，與 Agent 的瀏覽器工具共用。",
   panelHomeProcessesHint: "為專案啟動的開發伺服器和監聽程序。",
-  panelHomeHerdrHint: "檢視或接管 Herdr 中的 Agent 窗格。",
   projectCount: "{count} 個專案",
   pinnedSessions: "已釘選",
   pinSession: "釘選",

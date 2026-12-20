@@ -25,14 +25,12 @@ export function useRightPanelToolCopy(): {
       browser: t("browser", "Browser"),
       terminal: t("terminal", "Terminal"),
       processes: t("processes", "Processes"),
-      "herdr-terminal": t("herdrTerminal", "Herdr Terminal"),
     },
     descriptions: {
       explorer: t("panelHomeExplorerHint", "Browse the project's files and open them in tabs."),
       browser: t("panelHomeBrowserHint", "Built-in browser shared with the agent's browser tools."),
       terminal: t("panelHomeTerminalHint", "Your own shell in this project. Agents have no access to it."),
       processes: t("panelHomeProcessesHint", "Dev servers and watchers started for this project."),
-      "herdr-terminal": t("panelHomeHerdrHint", "Watch or take over a Herdr agent pane."),
     },
   };
 }
@@ -157,13 +155,6 @@ export function RightPanelToolIcon({ kind, size = 13 }: { kind: RightPanelToolKi
       return (
         <svg {...common}>
           <path d="M3 12h4l3-8 4 16 3-8h4" />
-        </svg>
-      );
-    case "herdr-terminal":
-      return (
-        <svg {...common}>
-          <path d="m5 7 5 5-5 5" />
-          <path d="M12 18h7" />
         </svg>
       );
   }

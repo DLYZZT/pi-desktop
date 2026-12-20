@@ -11,6 +11,8 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -25,7 +27,7 @@ import { findSensitiveLeaks } from "./herdr-e2e-safety.mjs";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const binary = process.env.HERDR_E2E_BINARY;
 if (!binary || !path.isAbsolute(binary) || !existsSync(binary)) {
-  throw new Error("Set HERDR_E2E_BINARY to an absolute Herdr v0.8.2 executable path.");
+  throw new Error("Set HERDR_E2E_BINARY to an absolute Herdr v0.9.5 executable path.");
 }
 if (process.platform === "win32") throw new Error("Herdr Desktop E2E is currently gated to macOS and Linux.");
 
@@ -57,7 +59,8 @@ const tempRoot = mkdtempSync(path.join("/tmp", "pi-herdr-desktop-e2e-"));
 const home = path.join(tempRoot, "home");
 const configHome = path.join(tempRoot, "xdg-config");
 const stateHome = path.join(tempRoot, "xdg-state");
-const project = path.join(tempRoot, "project");
+// Git reports real paths, and /tmp is a link on macOS. The sockets above need the short form.
+const project = path.join(realpathSync(tempRoot), "project");
 const userData = path.join(tempRoot, "user-data");
 const agentDir = path.join(tempRoot, "agent");
 const sessionDir = path.join(tempRoot, "pi-sessions");
@@ -74,6 +77,29 @@ writeFileSync(
   { mode: 0o700 },
 );
 chmodSync(fakePiExecutable, 0o700);
+// Gives the Renderer a project to open shells in; the empty file skips zsh's first-run questions.
+writeFileSync(path.join(home, ".zshrc"), "");
+const projectSession = "Herdr E2E project";
+writeFileSync(
+  path.join(sessionDir, "herdr-e2e-project.jsonl"),
+  [
+    { type: "session", version: 3, id: "herdr-e2e-project", timestamp: new Date().toISOString(), cwd: project },
+    {
+      type: "message",
+      id: "project-user",
+      parentId: null,
+      timestamp: new Date().toISOString(),
+      message: { role: "user", content: projectSession, timestamp: Date.now() },
+    },
+  ]
+    .map((entry) => `${JSON.stringify(entry)}\n`)
+    .join(""),
+);
+for (const args of [
+  ["init", "-q", "-b", "main"],
+  ["-c", "user.name=e2e", "-c", "user.email=e2e@localhost", "commit", "-q", "--allow-empty", "-m", "initial"],
+])
+  execFileSync("git", args, { cwd: project, env: { PATH: process.env.PATH, HOME: home } });
 copyFileSync(binary, path.join(fixtureBin, "herdr"));
 chmodSync(path.join(fixtureBin, "herdr"), 0o700);
 
@@ -102,6 +128,7 @@ assert.equal(endpoint.startsWith(path.join(os.homedir(), ".config", "herdr")), f
 let herdrServer;
 let electron;
 let cdp;
+let mainCdp;
 let serverOutput = "";
 
 function log(message) {
@@ -293,16 +320,28 @@ async function discoverRenderer(port, startedAt, startupBudgetMs = 15_000) {
   return CdpClient.connect(target.webSocketDebuggerUrl);
 }
 
-async function startElectron(settings, startupBudgetMs = 15_000, executablePath = isolatedEnv.PATH) {
+async function startElectron(
+  settings,
+  startupBudgetMs = 15_000,
+  executablePath = isolatedEnv.PATH,
+  { inspectMain = false } = {},
+) {
   writeFileSync(
     path.join(userData, "ui-state.json"),
     JSON.stringify({ backgroundMode: false, herdrSettings: settings }),
   );
   const port = await reservePort();
+  const mainPort = inspectMain ? await reservePort() : 0;
   const startedAt = Date.now();
   electron = spawn(
     resolveElectronBinary(root),
-    [...linuxElectronArguments, `--remote-debugging-port=${port}`, `--user-data-dir=${userData}`, root],
+    [
+      ...linuxElectronArguments,
+      ...(inspectMain ? [`--inspect=127.0.0.1:${mainPort}`] : []),
+      `--remote-debugging-port=${port}`,
+      `--user-data-dir=${userData}`,
+      root,
+    ],
     {
       cwd: root,
       env: { ...isolatedEnv, PATH: executablePath, ELECTRON_DISABLE_SECURITY_WARNINGS: "1" },
@@ -320,10 +359,17 @@ async function startElectron(settings, startupBudgetMs = 15_000, executablePath 
   });
   cdp = await discoverRenderer(port, startedAt, startupBudgetMs);
   await cdp.command("Runtime.enable");
-  return Date.now() - startedAt;
+  const startupMs = Date.now() - startedAt;
+  if (inspectMain) {
+    const [target] = await (await globalThis.fetch(`http://127.0.0.1:${mainPort}/json/list`)).json();
+    mainCdp = await CdpClient.connect(target.webSocketDebuggerUrl);
+  }
+  return startupMs;
 }
 
 async function stopElectron() {
+  mainCdp?.close();
+  mainCdp = undefined;
   const runningElectron = electron;
   if (!runningElectron || runningElectron.exitCode !== null || runningElectron.signalCode !== null) {
     cdp?.close();
@@ -370,6 +416,7 @@ async function installRendererRpc() {
       window.removeEventListener("message", onPort);
       const pending = new Map();
       const events = [];
+      const fleet = { latest: null, count: 0 };
       let nextId = 0;
       port.onmessage = (messageEvent) => {
         const message = messageEvent.data;
@@ -381,6 +428,10 @@ async function installRendererRpc() {
           else request.reject(new Error((message.error?.code ? message.error.code + ": " : "") + (message.error?.message || "RPC failed")));
         } else if (message?.kind === "event") {
           const data = message.data;
+          if (message.topic === "herdr.fleet") {
+            fleet.latest = data;
+            fleet.count += 1;
+          }
           events.push({
             topic: message.topic,
             key: message.key,
@@ -408,6 +459,7 @@ async function installRendererRpc() {
           return id;
         },
         events,
+        fleet,
       };
       resolve("ready");
     };
@@ -430,6 +482,452 @@ function terminalInput(terminalId, text) {
   return cdp.evaluate(
     `globalThis.__piDesktopE2E.call("herdr.terminal.input", { terminalId: ${JSON.stringify(terminalId)}, bytes: new Uint8Array(${JSON.stringify(bytes)}) })`,
   );
+}
+
+/** Reads only what the app pushed. A herdr.snapshot call would hide a Fleet that never refreshes by itself. */
+function pushedFleet() {
+  return cdp.evaluate("globalThis.__piDesktopE2E.fleet");
+}
+
+async function assertPushed(label, act, accept) {
+  // Let refreshes caused by earlier steps finish, so this one has to come from the change itself.
+  await new Promise((resolve) => setTimeout(resolve, 1_200));
+  const before = await pushedFleet();
+  assert.equal(Boolean(before.latest && accept(before.latest)), false, `${label} was already visible`);
+  const started = Date.now();
+  const result = await act();
+  await waitFor(label, pushedFleet, ({ latest }) => Boolean(latest && accept(latest, result)), 2_000);
+  log(`${label}: pushed after ${Date.now() - started}ms`);
+  return result;
+}
+
+/** CPU seconds used so far; `ps` prints [[dd-]hh:]mm:ss[.cc]. */
+function cpuSeconds(pid) {
+  const time = execFileSync("ps", ["-o", "time=", "-p", String(pid)], { encoding: "utf8" }).trim();
+  const [clock, days = "0"] = time.split("-").reverse();
+  return clock.split(":").reduce((total, part) => total * 60 + Number(part), 0) + Number(days) * 86_400;
+}
+
+async function measureFleetLoad(seconds) {
+  const hostPid = findAgentHostPid();
+  const [cpu, { count }] = [cpuSeconds(hostPid), await pushedFleet()];
+  await new Promise((resolve) => setTimeout(resolve, seconds * 1_000));
+  return {
+    refreshes: (await pushedFleet()).count - count,
+    hostCpuPercent: Math.round(((cpuSeconds(hostPid) - cpu) / seconds) * 100),
+  };
+}
+
+async function verifyExternalChanges(ownPaneId) {
+  await subscribe("herdr.fleet");
+  const tab = await assertPushed(
+    "external tab",
+    () => requestHerdr("tab.create", { cwd: project, label: "external-tab", focus: false, env: {} }),
+    (fleet) => fleet.workspaces.some(({ tabs }) => tabs.some(({ name }) => name === "external-tab")),
+  );
+  const paneId = tab.root_pane.pane_id;
+  const reportAgent = (state) =>
+    requestHerdr("pane.report_agent", { pane_id: paneId, source: "desktop-e2e", agent: "claude", state });
+  const hasState = (state) => (fleet) => fleet.panes.find((pane) => pane.id === paneId)?.agent?.state === state;
+  await assertPushed("external Agent", () => reportAgent("working"), hasState("working"));
+  await assertPushed("blocked Agent", () => reportAgent("blocked"), hasState("blocked"));
+  await assertPushed("Agent working again", () => reportAgent("working"), hasState("working"));
+  await assertPushed(
+    "external pane close",
+    () => requestHerdr("pane.close", { pane_id: paneId }),
+    (fleet) => !fleet.panes.some((pane) => pane.id === paneId),
+  );
+  assert.equal((await rpc("herdr.runtime.get")).status, "ready", "a closed Agent pane disturbed the connection");
+
+  const load = await requestHerdr("workspace.create", { cwd: project, label: "load", focus: false, env: {} });
+  const loadPanes = [load.root_pane.pane_id];
+  while (loadPanes.length < 10) {
+    const { root_pane } = await requestHerdr("tab.create", {
+      workspace_id: load.workspace.workspace_id,
+      cwd: project,
+      focus: false,
+      env: {},
+    });
+    loadPanes.push(root_pane.pane_id);
+  }
+  await new Promise((resolve) => setTimeout(resolve, 2_000));
+  const seconds = 6;
+  const idle = await measureFleetLoad(seconds);
+  for (const pane_id of loadPanes) {
+    const text = "i=0; while :; do i=$((i+1)); printf '\\033]2;load %s\\007' $i; sleep 0.1; done\n";
+    await requestHerdr("pane.send_text", { pane_id, text });
+  }
+  await new Promise((resolve) => setTimeout(resolve, 1_000));
+  const busy = await measureFleetLoad(seconds);
+  log(`Fleet load with 10 panes retitling 10x/s, ${seconds}s: ${JSON.stringify({ idle, busy })}`);
+  assert.equal(busy.refreshes >= 3, true, "title changes did not refresh the Fleet");
+  assert.equal(busy.refreshes <= seconds * 2 + 2, true, `${busy.refreshes} refreshes in ${seconds}s`);
+  for (const pane_id of loadPanes) await requestHerdr("pane.close", { pane_id });
+  await waitFor(
+    "load panes closed",
+    pushedFleet,
+    ({ latest }) => !latest.panes.some((pane) => loadPanes.includes(pane.id)),
+    2_000,
+  );
+  assert.equal(
+    (await pushedFleet()).latest.panes.some((pane) => pane.id === ownPaneId),
+    true,
+  );
+}
+
+/** Records notifications instead of showing them on the desktop of whoever runs this test. */
+async function captureNotifications() {
+  await mainCdp.evaluate(`(() => {
+    const { BrowserWindow, Notification } = process.mainModule.require("electron");
+    globalThis.__notifications = [];
+    Notification.prototype.show = function () { globalThis.__notifications.push(this); };
+    globalThis.__window = () => BrowserWindow.getAllWindows()[0];
+  })()`);
+}
+
+const notifications = () => mainCdp.evaluate("globalThis.__notifications.map(({ title, body }) => ({ title, body }))");
+
+async function clickNotification(index) {
+  await mainCdp.evaluate(`globalThis.__notifications[${index}].emit("click"); true`);
+  await waitFor("window shown by the click", () => mainCdp.evaluate("globalThis.__window().isVisible()"), Boolean);
+}
+
+const rendererText = () => cdp.evaluate("document.body.innerText");
+
+async function verifyAttention() {
+  await captureNotifications();
+  const { root_pane } = await requestHerdr("tab.create", { cwd: project, label: "attention", focus: false, env: {} });
+  const pane_id = root_pane.pane_id;
+  const reportAgent = (state) =>
+    requestHerdr("pane.report_agent", { pane_id, source: "desktop-e2e", agent: "claude", state });
+  const waitInBackground = async (expected) => {
+    await mainCdp.evaluate("globalThis.__window().hide()");
+    await reportAgent("working");
+    await waitFor(
+      "working Agent",
+      pushedFleet,
+      ({ latest }) => latest.panes.find((pane) => pane.id === pane_id)?.agent?.state === "working",
+    );
+    const started = Date.now();
+    await reportAgent("blocked");
+    const shown = await waitFor("attention notification", notifications, (value) => value.length >= expected, 3_000);
+    log(`waiting Agent: notified after ${Date.now() - started}ms`);
+    return shown;
+  };
+
+  const shown = await waitInBackground(1);
+  // The app follows the language of the system that runs this test.
+  assert.match(shown[0].title, /may need your input|可能在等待/);
+  assert.match(shown[0].body, /claude/);
+  await new Promise((resolve) => setTimeout(resolve, 2_500));
+  assert.equal((await notifications()).length, 1, "one wait was reported more than once");
+  await clickNotification(0);
+  await waitFor("Agent opened by the click", rendererText, (text) => text.includes(`claude · ${pane_id}`), 10_000);
+
+  await waitInBackground(2);
+  await requestHerdr("pane.close", { pane_id });
+  await waitFor(
+    "closed attention pane",
+    pushedFleet,
+    ({ latest }) => !latest.panes.some((pane) => pane.id === pane_id),
+  );
+  await clickNotification(1);
+  await waitFor(
+    "explanation for a closed Agent",
+    () => cdp.evaluate(`Boolean(document.querySelector('[data-agent-notice="missing"]'))`),
+    Boolean,
+  );
+}
+
+const PANEL_HELPERS = `
+  const panel = () => document.querySelector('[data-terminal-panel]');
+  const tabs = () => [...panel().querySelectorAll('[role="tab"]')];
+  const agentTab = (id) => panel().querySelector('[data-agent-tab="' + id + '"] [role="tab"]');
+  const shellTabs = () => tabs().filter((tab) => !tab.closest('[data-agent-tab]'));
+  const screen = () => [...panel().querySelectorAll('.xterm-rows > div')].map((row) => row.textContent).join('\\n');
+  const textarea = () => panel().querySelector('.xterm textarea');
+  const newMenu = () => panel().querySelector('.terminal-new-menu');
+`;
+const inPanel = (body) => cdp.evaluate(`(() => { ${PANEL_HELPERS} return (${body}); })()`);
+const panelUntil = (label, body, timeoutMs = 10_000) =>
+  waitFor(label, () => inPanel(`Boolean(${body})`), Boolean, timeoutMs);
+
+async function typeLine(text) {
+  await cdp.command("Input.insertText", { text });
+  for (const type of ["keyDown", "keyUp"])
+    await cdp.command("Input.dispatchKeyEvent", {
+      type,
+      key: "Enter",
+      code: "Enter",
+      windowsVirtualKeyCode: 13,
+      ...(type === "keyDown" ? { text: "\r" } : {}),
+    });
+}
+
+async function openNewMenu() {
+  // The Agents on offer arrive with the runtime status; before that "+" opens a shell.
+  await panelUntil("new terminal menu", "panel().querySelector('.terminal-add[aria-haspopup=\"menu\"]')");
+  await inPanel("panel().querySelector('.terminal-add').click()");
+  await panelUntil("focus in the menu", "newMenu()?.contains(document.activeElement)");
+}
+
+/** Two clicks start an Agent in the project on screen; Herdr's own focus and the shells stay as they are. */
+async function verifyAgentLaunch() {
+  const snapshot = () => rpc("herdr.snapshot");
+  const launch = async () => {
+    const before = new Set((await snapshot()).panes.map(({ id }) => id));
+    await openNewMenu();
+    await inPanel("newMenu().querySelector('[data-launch-agent=\"pi\"]').click()");
+    await panelUntil(
+      "tab of the started Agent",
+      "/^pi/.test(panel().querySelector('[data-agent-tab][data-selected=\"true\"] .terminal-label')?.textContent)",
+    );
+    const fleet = await waitFor("started Agent", snapshot, ({ panes }) =>
+      panes.some((pane) => !before.has(pane.id) && pane.agent?.kind === "pi" && pane.agent.interactiveReady),
+    );
+    const [pane, ...others] = fleet.panes.filter(({ id }) => !before.has(id));
+    assert.equal(others.length, 0, "a start must create exactly one pane");
+    await panelUntil(
+      "read-only view of the started Agent",
+      `panel().querySelector('[data-terminal-state]')?.dataset.terminalState === 'observing' && agentTab('${pane.terminalId}').getAttribute('aria-selected') === 'true'`,
+    );
+    return pane;
+  };
+  const focus = ({ focusedPaneId, focusedTabId, focusedWorkspaceId }) => [
+    focusedPaneId,
+    focusedTabId,
+    focusedWorkspaceId,
+  ];
+
+  const before = await snapshot();
+  const shells = await inPanel("shellTabs().length");
+  // Herdr reports the pane of a shell that still runs its startup files as busy.
+  const marker = path.join(tempRoot, "slow-startup");
+  const startupFiles = [".zshrc", ".bashrc", ".profile"].map((name) => path.join(home, name));
+  for (const file of startupFiles) writeFileSync(file, `/bin/sleep 1\necho done >> '${marker}'\n`);
+  const first = await launch();
+  assert.equal(existsSync(marker), true, "the shell did not read a slow startup file");
+  for (const file of startupFiles) writeFileSync(file, "");
+  const second = await launch();
+  assert.equal(first.cwd, project);
+  assert.equal(second.cwd, project);
+  assert.notEqual(first.agent.name, second.agent.name);
+  assert.equal(second.workspaceId, first.workspaceId);
+  const after = await snapshot();
+  assert.equal(after.workspaces.length, before.workspaces.length, "the project already had a workspace");
+  assert.deepEqual(focus(after), focus(before), "starting an Agent moved Herdr's focus");
+  assert.equal(await inPanel("shellTabs().length"), shells);
+
+  // With Agents in the directory, the menu points to a separate worktree.
+  await openNewMenu();
+  await panelUntil("worktree offer", "newMenu().querySelector('[data-new-worktree]')");
+  await inPanel("newMenu().querySelector('[data-new-worktree]').click()");
+  await waitFor(
+    "branch name field",
+    () =>
+      cdp.evaluate(
+        "document.activeElement?.tagName === 'INPUT' && !document.activeElement.closest('#workspace-right-panel')",
+      ),
+    Boolean,
+  );
+  await typeLine("e2e-agent");
+  await panelUntil("worktree on screen", "shellTabs().every((tab) => tab.querySelector('.terminal-directory'))");
+  const isolated = await launch();
+  assert.match(isolated.cwd, /e2e-agent/);
+  assert.notEqual(isolated.workspaceId, first.workspaceId);
+  assert.deepEqual(focus(await snapshot()), focus(before));
+
+  // A directory that is gone must be reported, not replaced by another one.
+  assert.equal(isolated.cwd.startsWith(realpathSync(tempRoot)), true);
+  renameSync(isolated.cwd, `${isolated.cwd}-moved`);
+  const panes = (await snapshot()).panes.length;
+  await openNewMenu();
+  await inPanel("newMenu().querySelector('[data-launch-agent=\"pi\"]').click()");
+  await panelUntil("reported start failure", "panel().querySelector('[role=\"alert\"] button')");
+  assert.equal((await snapshot()).panes.length, panes);
+  renameSync(`${isolated.cwd}-moved`, isolated.cwd);
+  await inPanel("panel().querySelector('[role=\"alert\"] button').click()");
+  log("started two Agents in a project and one in a new worktree from the + menu");
+}
+
+/** Three shells and three Agents share one panel: every key must reach the terminal on screen, or nothing. */
+async function verifyMergedTerminals() {
+  const paneText = async (paneId) => (await rpc("herdr.pane.read", { paneId, maxBytes: 16_384 })).text;
+  const agents = [];
+  for (const [agent, state] of [
+    ["claude", "blocked"],
+    ["codex", "working"],
+    ["gemini", "idle"],
+  ]) {
+    const { root_pane } = await requestHerdr("tab.create", { cwd: project, label: agent, focus: false, env: {} });
+    await requestHerdr("pane.report_agent", { pane_id: root_pane.pane_id, source: "desktop-e2e", agent, state });
+    agents.push({ paneId: root_pane.pane_id, terminalId: root_pane.terminal_id, agent });
+  }
+  await mainCdp.evaluate(`(() => {
+    globalThis.__window().show();
+    const { ipcMain } = process.mainModule.require("electron");
+    ipcMain.on("desktop:set-terminal-focused", (_event, focused) => { globalThis.__terminalFocused = focused; });
+  })()`);
+  await cdp.command("Emulation.setFocusEmulationEnabled", { enabled: true });
+  const reportedFocus = () => mainCdp.evaluate("globalThis.__terminalFocused");
+
+  await waitFor(
+    "project session",
+    () =>
+      cdp.evaluate(`(() => {
+        const button = document.querySelector('button[aria-label=${JSON.stringify(projectSession)}]');
+        button?.click();
+        return Boolean(button);
+      })()`),
+    Boolean,
+  );
+  const openTerminalTool = async () => {
+    await cdp.evaluate(`(() => {
+      if (document.getElementById('workspace-right-panel').inert)
+        document.querySelector('button[aria-controls="workspace-right-panel"]').click();
+    })()`);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await cdp.evaluate(`document.querySelector('[data-panel-tab-id="terminal"] button').click()`);
+    await panelUntil("terminal panel", "Boolean(panel())");
+  };
+  await openTerminalTool();
+  assert.equal(await cdp.evaluate(`document.querySelector('[data-panel-tab-id="herdr-terminal"]')`), null);
+
+  await panelUntil("first shell offer", "panel().querySelector('[data-terminal-open]')?.click() ?? shellTabs().length");
+  await panelUntil("first shell", "shellTabs().length === 1 && document.activeElement === textarea()");
+  for (const count of [2, 3]) {
+    await openNewMenu();
+    await inPanel("newMenu().querySelector('[role=\"menuitem\"]').click()");
+    await panelUntil(`shell ${count}`, `shellTabs().length === ${count} && document.activeElement === textarea()`);
+  }
+  for (const index of [0, 1, 2]) {
+    await inPanel(`shellTabs()[${index}].click()`);
+    await panelUntil(`shell ${index}`, `document.activeElement === textarea() && screen().trim()`);
+    await typeLine(`echo shell-${index}-$((40+2))`);
+    await panelUntil(`shell ${index} output`, `screen().includes('shell-${index}-42')`);
+  }
+  assert.equal(await reportedFocus(), true);
+
+  // Agents never appear by themselves; the list offers the ones that run.
+  assert.equal(await inPanel("panel().querySelectorAll('[data-agent-tab]').length"), 0);
+  for (const { terminalId } of agents) {
+    await panelUntil("Agent in the list", `panel().querySelector('option[value="${terminalId}"]')`);
+    await inPanel(`(() => {
+      const select = panel().querySelector('.terminal-picker select');
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, '${terminalId}');
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await panelUntil("opened Agent tab", `agentTab('${terminalId}')?.getAttribute('aria-selected') === 'true'`);
+  }
+
+  const observing = ({ paneId }) =>
+    panelUntil(
+      `observing ${paneId}`,
+      `panel().textContent.includes('· ${paneId}') && panel().querySelector('[data-terminal-state]')?.dataset.terminalState === 'observing' && !textarea().matches(':focus')`,
+    );
+  let switched = 0;
+  for (let round = 0; round < 3; round += 1) {
+    for (const index of [0, 1, 2]) {
+      await inPanel(`shellTabs()[${index}].click()`);
+      await panelUntil(
+        `shell ${index} again`,
+        `screen().includes('shell-${index}-42') && document.activeElement === textarea() && !panel().querySelector('[data-terminal-state]')`,
+      );
+      const agent = agents[(index + round) % 3];
+      await inPanel(`agentTab('${agent.terminalId}').click()`);
+      await observing(agent);
+      // Even with the cursor in it, a watched Agent must not receive keys.
+      await inPanel("textarea().focus()");
+      await typeLine(`echo LEAKED-${round}${index}`);
+      switched += 2;
+    }
+  }
+  const viewers = execFileSync("ps", ["-axo", "args="], { encoding: "utf8" })
+    .split("\n")
+    .filter((line) => line.includes(sessionName) && line.includes("terminal session"));
+  assert.equal(viewers.length, 1, "only the Agent on screen may stay connected");
+  for (const { paneId } of agents) assert.doesNotMatch(await paneText(paneId), /LEAKED/);
+  for (const index of [0, 1, 2]) {
+    await inPanel(`shellTabs()[${index}].click()`);
+    await panelUntil(`shell ${index} screen`, `screen().includes('shell-${index}-42')`);
+    assert.equal(await inPanel("screen().includes('LEAKED')"), false);
+  }
+
+  const [first, second] = agents;
+  const takeControl = async (agent) => {
+    await inPanel(`agentTab('${agent.terminalId}').click()`);
+    await observing(agent);
+    await inPanel(`panel().querySelector('[data-testid="herdr-take-control"]').click()`);
+    await panelUntil(
+      "targeted control confirmation",
+      `panel().querySelector('dialog[open]')?.textContent.includes('${agent.paneId}')`,
+    );
+    await inPanel(`panel().querySelector('[data-confirm-control]').click()`);
+    await panelUntil(
+      "terminal control",
+      "panel().querySelector('[data-terminal-state]').dataset.terminalState === 'controlling' && document.activeElement === textarea()",
+    );
+  };
+  await takeControl(second);
+  await waitFor("focus reported for a controlled Agent", reportedFocus, (value) => value === true, 2_000);
+  await typeLine("echo controlled-$((40+2))");
+  await waitFor(
+    "controlled Agent input",
+    () => paneText(second.paneId),
+    (text) => text.includes("controlled-42"),
+  );
+  assert.doesNotMatch(await paneText(first.paneId), /controlled/);
+  await inPanel(`agentTab('${first.terminalId}').click()`);
+  await observing(first);
+  await waitFor("focus released with control", reportedFocus, (value) => value === false, 2_000);
+  await inPanel(`agentTab('${second.terminalId}').click()`);
+  await observing(second);
+
+  // Closing a tab only stops watching.
+  await inPanel(`panel().querySelector('[data-agent-tab="${agents[2].terminalId}"] .terminal-unwatch').click()`);
+  await panelUntil("closed Agent tab", "panel().querySelectorAll('[data-agent-tab]').length === 2");
+  assert.equal(
+    (await rpc("herdr.snapshot")).panes.some(({ id }) => id === agents[2].paneId),
+    true,
+  );
+
+  // An Agent that ends while it has the keyboard must not pass it on to a shell.
+  await takeControl(second);
+  await requestHerdr("pane.close", { pane_id: second.paneId });
+  await panelUntil("ended Agent", `panel().querySelector('[data-agent-notice="closed"]')`);
+  await typeLine("echo MISDIRECTED");
+  assert.equal(await inPanel("panel().querySelectorAll('[data-agent-tab]').length"), 1);
+
+  await inPanel(`agentTab('${first.terminalId}').click()`);
+  await observing(first);
+  await cdp.command("Page.reload", {});
+  await waitFor(
+    "project after reload",
+    () => cdp.evaluate(`Boolean(document.querySelector('button[aria-label=${JSON.stringify(projectSession)}]'))`),
+    Boolean,
+  );
+  await installRendererRpc();
+  await openTerminalTool();
+  await observing(first);
+  await panelUntil("shells after reload", "shellTabs().length === 3");
+  for (const index of [0, 1, 2]) {
+    await inPanel(`shellTabs()[${index}].click()`);
+    await panelUntil(`shell ${index} restored`, `screen().includes('shell-${index}-42')`);
+    assert.equal(await inPanel("screen().includes('MISDIRECTED')"), false);
+  }
+
+  await stopHerdrServer();
+  await waitFor(
+    "Herdr gone",
+    () => rpc("herdr.runtime.get"),
+    (value) => value?.status !== "ready",
+  );
+  await panelUntil("focused shell without Herdr", "document.activeElement === textarea()");
+  await typeLine("echo independent-$((40+2))");
+  await panelUntil("shell without Herdr", "screen().includes('independent-42')");
+  await startHerdrServer();
+  await waitForRuntime("ready", 30_000);
+  log(`3 shells and 3 Agents in one panel: ${switched} switches without a wrong target`);
 }
 
 async function waitForRuntime(status, timeoutMs = 20_000) {
@@ -507,7 +1005,7 @@ async function sha256(file) {
 }
 
 async function run() {
-  assert.match((await runHerdr(["--version"])).stdout, /herdr 0\.8\.2\b/);
+  assert.match((await runHerdr(["--version"])).stdout, /herdr 0\.9\.5\b/);
   const catalog = JSON.parse(readFileSync(path.join(root, "build", "herdr", "runtime-catalog.json"), "utf8"));
   const schemaFile = path.join(tempRoot, "schema.json");
   writeFileSync(schemaFile, (await runHerdr(["api", "schema", "--json"])).stdout);
@@ -560,12 +1058,12 @@ async function run() {
     autoConnect: true,
     releaseControlOnViewClose: true,
   };
-  const startupMs = await startElectron(settings);
+  const startupMs = await startElectron(settings, undefined, undefined, { inspectMain: true });
   log(`production renderer startup ${startupMs}ms`);
   await installRendererRpc();
   const runtime = await waitForRuntime("ready");
-  assert.equal(runtime.version, "0.8.2");
-  assert.equal(runtime.protocol, 20);
+  assert.equal(runtime.version, "0.9.5");
+  assert.equal(runtime.protocol, 22);
   assert.equal(runtime.schemaVersion, 1);
   assert.equal(runtime.capabilities.terminalObserve, true);
 
@@ -615,6 +1113,22 @@ async function run() {
     paneIds.every((paneId) => fleet.panes.some((pane) => pane.id === paneId)),
     true,
   );
+
+  if (!skipRosettaAgentDetection) {
+    await rpc("herdr.agent.start", { paneId: paneIds[1], kind: "pi" });
+    const names = (await rpc("herdr.snapshot")).panes.flatMap((pane) => pane.agent?.name ?? []);
+    assert.deepEqual(names.sort(), ["pi", "pi-2"], "a second Agent of the same kind needs its own name");
+  }
+  await verifyExternalChanges(created.rootPaneId);
+  await verifyAttention();
+  // Still waiting when the Host restarts below, which must not notify again.
+  const waiting = await requestHerdr("tab.create", { cwd: project, label: "waiting", focus: false, env: {} });
+  await requestHerdr("pane.report_agent", {
+    pane_id: waiting.root_pane.pane_id,
+    source: "desktop-e2e",
+    agent: "claude",
+    state: "blocked",
+  });
 
   await subscribe("herdr.terminal.frame");
   await subscribe("herdr.terminal.status");
@@ -695,6 +1209,8 @@ async function run() {
   );
   await installRendererRpc();
   const runtimeBeforeHostCrash = await waitForRuntime("ready");
+  await mainCdp.evaluate("globalThis.__window().hide()");
+  const notifiedBeforeHostCrash = (await notifications()).length;
 
   const hostPid = findAgentHostPid();
   assert.equal(Number.isSafeInteger(hostPid), true, "Agent Host process was not found below production Main");
@@ -722,6 +1238,13 @@ async function run() {
     true,
   );
 
+  await new Promise((resolve) => setTimeout(resolve, 2_500));
+  assert.equal(
+    (await rpc("herdr.snapshot")).panes.find((pane) => pane.id === waiting.root_pane.pane_id)?.agent?.state,
+    "blocked",
+  );
+  assert.equal((await notifications()).length, notifiedBeforeHostCrash, "a Host restart repeated a notification");
+
   await stopHerdrServer();
   await waitFor(
     "runtime reconnecting after server stop",
@@ -744,6 +1267,9 @@ async function run() {
     await startHerdrServer();
     await waitForRuntime("ready", 30_000);
   }
+
+  await verifyMergedTerminals();
+  if (!skipRosettaAgentDetection) await verifyAgentLaunch();
 
   await rpc("herdr.runtime.disconnect");
   await new Promise((resolve) => setTimeout(resolve, 15_000));

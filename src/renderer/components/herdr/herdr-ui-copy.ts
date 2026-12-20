@@ -1,4 +1,4 @@
-import type { HerdrPublicError, HerdrRuntimeStatus } from "@contract/herdr";
+import type { HerdrAgentState, HerdrPublicError, HerdrRuntimeStatus } from "@contract/herdr";
 
 type Translate = (key: string, fallback: string) => string;
 
@@ -13,6 +13,22 @@ export function herdrRuntimeStatusLabel(status: HerdrRuntimeStatus | undefined, 
   if (status === "incompatible") return t("herdrStatusIncompatible", "Incompatible runtime");
   if (status === "error") return t("herdrStatusError", "Runtime error");
   return t("herdrStatusUnavailable", "Unavailable");
+}
+
+export function herdrAgentStateLabel(state: HerdrAgentState, t: Translate): string {
+  if (state === "working") return t("herdrStateWorking", "Working");
+  if (state === "blocked") return t("herdrStateBlocked", "Needs input");
+  if (state === "idle") return t("herdrStateIdle", "Idle");
+  if (state === "done") return t("herdrStateDone", "Done");
+  return t("herdrStateUnknown", "Unknown");
+}
+
+export function herdrAgentStateColor(state?: HerdrAgentState): string {
+  if (state === "working") return "#2563eb";
+  if (state === "blocked") return "#dc2626";
+  if (state === "done") return "#16a34a";
+  if (state === "idle") return "#ca8a04";
+  return "#6b7280";
 }
 
 export function herdrErrorLabel(error: unknown, t: Translate): string {
@@ -35,6 +51,17 @@ export function herdrErrorLabel(error: unknown, t: Translate): string {
     return t("herdrErrorConfirmationRequired", "This Herdr operation requires an interactive local confirmation.");
   if (code === "HERDR_AGENT_BLOCKED")
     return t("herdrErrorAgentBlocked", "The Agent needs attention before it can continue.");
+  if (code === "HERDR_AGENT_NAME_TAKEN")
+    return t("herdrErrorAgentNameTaken", "Another Agent in this Session already uses this name.");
+  if (code === "HERDR_PANE_BUSY")
+    return t("herdrErrorPaneBusy", "The shell in this pane is not ready or is running another program.");
+  if (code === "HERDR_CWD_FORBIDDEN")
+    return t("herdrErrorCwd", "The directory is unavailable or outside the projects opened in the app.");
+  if (code === "HERDR_WORKSPACE_GROUP_OPEN")
+    return t(
+      "herdrErrorWorkspaceGroupOpen",
+      "This workspace still has linked worktree workspaces open. Close those first.",
+    );
   if (code === "HERDR_CONTROLLER_LOST")
     return t("herdrErrorControllerLost", "Terminal control was lost. Reconnect in Observe mode.");
   if (code === "HERDR_TERMINAL_STREAM_INVALID" || code === "HERDR_TERMINAL_PROTOCOL")

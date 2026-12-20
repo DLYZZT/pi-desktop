@@ -1,4 +1,5 @@
 import type { FileTab } from "./file-tab-state";
+import { currentPanelTabId } from "./right-panel-tools.ts";
 
 /** File tabs and the selected right-panel tab remembered for one project. */
 export interface ProjectPanelTabs {
@@ -42,7 +43,7 @@ export function readProjectPanelTabs(storage: StorageLike): Record<string, Proje
     if (!Array.isArray(entry.tabs)) continue;
     result[key] = {
       tabs: entry.tabs.filter(isFileTab).slice(0, MAX_REMEMBERED_TABS),
-      activeTabId: typeof entry.activeTabId === "string" ? entry.activeTabId : null,
+      activeTabId: typeof entry.activeTabId === "string" ? currentPanelTabId(entry.activeTabId) : null,
       savedAt: typeof entry.savedAt === "number" ? entry.savedAt : 0,
     };
   }

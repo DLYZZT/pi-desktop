@@ -9,7 +9,7 @@ const shipped = JSON.parse(readFileSync(path.resolve("build/herdr/runtime-catalo
 
 test("Herdr runtime catalog accepts only the pinned official platform assets", () => {
   const catalog = parseHerdrRuntimeCatalog(shipped);
-  assert.equal(findHerdrRuntimeArtifact(catalog, "darwin", "arm64").downloadBytes, 18_969_952);
+  assert.equal(findHerdrRuntimeArtifact(catalog, "darwin", "arm64").downloadBytes, 22_536_176);
   assert.equal(findHerdrRuntimeArtifact(catalog, "win32", "x64").url.endsWith(".zip"), true);
   assert.throws(() => findHerdrRuntimeArtifact(catalog, "linux", "arm64"), /unavailable/);
 });

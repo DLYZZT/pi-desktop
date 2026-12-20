@@ -1,3 +1,5 @@
+import { isHerdrObjectId } from "../contract/herdr.ts";
+
 export type PreloadTransferredPort = {
   postMessage(message: unknown): void;
   start(): void;
@@ -21,4 +23,8 @@ export function selectTransferredHostPort(ports: readonly unknown[]): PreloadTra
 
 export function isValidDeepLinkSessionMessage(value: unknown): value is string {
   return typeof value === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
+}
+
+export function isValidHerdrPaneMessage(value: unknown): value is string {
+  return isHerdrObjectId(value);
 }

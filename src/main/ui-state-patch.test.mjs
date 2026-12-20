@@ -51,3 +51,12 @@ test("language preference permits only supported locales across the IPC boundary
     assert.throws(() => validateDesktopUiStatePatch({ language }), /Invalid app language/);
   }
 });
+
+test("the Herdr notification level is limited to known values", () => {
+  for (const level of ["off", "blocked", "all"]) {
+    assert.deepEqual(validateDesktopUiStatePatch({ herdrNotifications: level }), { herdrNotifications: level });
+  }
+  for (const level of ["", "on", true, null]) {
+    assert.throws(() => validateDesktopUiStatePatch({ herdrNotifications: level }), /Herdr notification/);
+  }
+});

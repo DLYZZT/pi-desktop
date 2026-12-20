@@ -2,7 +2,7 @@ import type { AppLanguage } from "../shared/app-language.ts";
 import type { ChannelId } from "../shared/channel-types";
 import type { ManagedProcessCapability } from "./processes";
 import type { ChatAppearancePreferences } from "../shared/chat-appearance";
-import type { HerdrSettings } from "./herdr";
+import type { HerdrNotificationLevel, HerdrSettings } from "./herdr";
 import type { PublicToolchainState, ToolchainActionRequest } from "../shared/toolchains/types";
 import type {
   BrowserBoundsInput,
@@ -129,6 +129,7 @@ export interface DesktopUiState {
   terminalEnabled?: boolean;
   chatAppearance?: ChatAppearancePreferences;
   herdrSettings?: HerdrSettings;
+  herdrNotifications?: HerdrNotificationLevel;
 }
 
 export type DesktopUiStatePatch = Partial<DesktopUiState>;
@@ -229,6 +230,8 @@ export interface PiBridge {
   onUpdateState: (cb: (state: DesktopUpdateState) => void) => () => void;
   onToolchainState: (cb: (state: PublicToolchainState) => void) => () => void;
   onDeepLinkSession: (cb: (sessionId: string) => void) => () => void;
+  /** The user clicked a notification about this Herdr pane. */
+  onOpenHerdrPane: (cb: (paneId: string) => void) => () => void;
   onBrowserEvent: (cb: (event: BrowserEvent) => void) => () => void;
   onMenu: (event: DesktopMenuEvent, cb: () => void) => () => void;
 }

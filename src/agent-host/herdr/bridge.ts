@@ -2,8 +2,10 @@ import type { RpcServer } from "../../contract/rpc";
 import semver from "semver";
 import path from "node:path";
 import {
+  HERDR_AGENT_ALIAS_MAX_LENGTH,
   HERDR_AGENT_PROMPT_MAX_BYTES,
   isHerdrAgentAlias,
+  isHerdrObjectId,
   HERDR_AGENT_WAIT_MAX_MS,
   HERDR_PANE_READ_MAX_BYTES,
   HERDR_PROTOCOL_VERSION,
@@ -13,6 +15,7 @@ import {
   isHerdrAgentKind,
   isHerdrStartableAgentKind,
   isHerdrSettings,
+  type HerdrAgentAttention,
   type HerdrAgentKindDisplay,
   type HerdrAgentExplanation,
   type HerdrAgentCliDiagnostic,
@@ -32,16 +35,23 @@ import { callMain } from "../parent-rpc";
 import { herdrRuntimeController } from "./runtime-controller";
 import { asHerdrError, HerdrBridgeError } from "./errors";
 import {
-  HERDR_V20_EVENT_SUBSCRIPTIONS,
-  HERDR_V20_METHODS,
+  HERDR_V22_EVENT_SUBSCRIPTIONS,
+  HERDR_V22_METHODS,
   isRecord,
   numberField,
   optionalStringField,
   stringField,
   type JsonRecord,
-} from "./protocol-v20";
+} from "./protocol-v22";
+import { nextAgentName } from "./agent-names";
+import { HerdrAgentStatusStream } from "./agent-status-stream";
+import { HerdrAttentionTracker } from "./attention";
+import { agentKind, agentState, idField, mapFleet, safeSessionDisplay } from "./fleet-mapping";
 import { HerdrSocketClient } from "./socket-client";
 import { HerdrTerminalRegistry } from "./terminal-session";
+
+const SHELL_STARTUP_TIMEOUT_MS = 10_000;
+const SHELL_STARTUP_POLL_MS = 200;
 
 const EMPTY_FLEET: HerdrFleetSnapshot = {
   sourceGeneration: 0,
@@ -51,33 +61,14 @@ const EMPTY_FLEET: HerdrFleetSnapshot = {
   workspaces: [],
   panes: [],
 };
-const MAX_WORKSPACES = 128;
-const MAX_TABS = 512;
-const MAX_PANES = 1_024;
+/** Herdr can publish many events a second, for example while an Agent animates its terminal title. */
+const EVENT_REFRESH_INTERVAL_MS = 500;
 const MAX_PROCESS_INFO_ENTRIES = 128;
 const MAX_PUBLIC_PROCESS_ENTRIES = 32;
 
-function isId(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    value.length >= 1 &&
-    value.length <= 256 &&
-    !value.startsWith("-") &&
-    !/[\0\r\n]/.test(value)
-  );
-}
-
 function requireId(value: unknown, label: string): string {
-  if (!isId(value)) throw new HerdrBridgeError("HERDR_INVALID_REQUEST", `${label} is invalid.`);
+  if (!isHerdrObjectId(value)) throw new HerdrBridgeError("HERDR_INVALID_REQUEST", `${label} is invalid.`);
   return value;
-}
-
-function idField(value: JsonRecord, name: string): string {
-  const id = stringField(value, name, 256);
-  if (!isId(id)) {
-    throw new HerdrBridgeError("HERDR_SCHEMA_INVALID", `Herdr field ${name} is not a safe identifier.`);
-  }
-  return id;
 }
 
 function safeDiagnosticToken(value: unknown, max = 128): string | undefined {
@@ -96,6 +87,7 @@ function isOptionalNonnegativeInteger(value: unknown): boolean {
 }
 
 export const __test = {
+  HerdrBridgeError,
   mapFleet,
   agentKind,
   agentState,
@@ -109,146 +101,8 @@ type HerdrBridgeOptions = {
   createClient?: (endpoint: string) => HerdrSocketClientLike;
   reconnectDelayMs?: (attempt: number) => number;
   assertAllowedPath?: (target: string) => Promise<void>;
+  onAttention?: (attention: HerdrAgentAttention) => void;
 };
-
-function agentState(value: unknown): HerdrAgentState {
-  return ["blocked", "working", "done", "idle", "unknown"].includes(String(value))
-    ? (value as HerdrAgentState)
-    : "unknown";
-}
-
-function agentKind(value: unknown): HerdrAgentKindDisplay {
-  const normalized = String(value ?? "unknown")
-    .toLowerCase()
-    .replace(/^qwen(?:[-_ ]?code)?$/, "qwen")
-    .replace(/[^a-z0-9_-]/g, "")
-    .slice(0, 64);
-  return isHerdrAgentKind(normalized) ? normalized : `unknown:${normalized || "agent"}`;
-}
-
-function safeSessionDisplay(value: string, kind: "id" | "path"): string | undefined {
-  if (!value) return undefined;
-  if (kind === "path") {
-    const parts = value.replace(/\\/g, "/").split("/").filter(Boolean);
-    return parts.at(-1)?.slice(0, 80);
-  }
-  return value.length <= 12 ? value : `${value.slice(0, 6)}…${value.slice(-4)}`;
-}
-
-function mapFleet(result: JsonRecord, previousRevision: number, sourceGeneration = 0): HerdrFleetSnapshot {
-  if (result.type !== "session_snapshot" || !isRecord(result.snapshot)) {
-    throw new HerdrBridgeError("HERDR_SCHEMA_INVALID", "Herdr snapshot response is invalid.");
-  }
-  const snapshot = result.snapshot;
-  if (snapshot.protocol !== HERDR_PROTOCOL_VERSION) {
-    throw new HerdrBridgeError(
-      "HERDR_PROTOCOL_UNSUPPORTED",
-      "The Herdr snapshot protocol is incompatible with this Pi Desktop release.",
-    );
-  }
-  if (!Array.isArray(snapshot.workspaces) || !Array.isArray(snapshot.tabs) || !Array.isArray(snapshot.panes)) {
-    throw new HerdrBridgeError("HERDR_SCHEMA_INVALID", "Herdr snapshot collections are invalid.");
-  }
-  if (
-    snapshot.workspaces.length > MAX_WORKSPACES ||
-    snapshot.tabs.length > MAX_TABS ||
-    snapshot.panes.length > MAX_PANES
-  ) {
-    throw new HerdrBridgeError("HERDR_PROTOCOL_LIMIT_EXCEEDED", "Herdr snapshot exceeded object limits.");
-  }
-  const wireAgents = Array.isArray(snapshot.agents) ? snapshot.agents.filter(isRecord) : [];
-  const agentsByPane = new Map(wireAgents.map((item) => [String(item.pane_id ?? ""), item]));
-  const panes: HerdrPane[] = snapshot.panes.filter(isRecord).map((wire) => {
-    const id = idField(wire, "pane_id");
-    const wireAgent = agentsByPane.get(id);
-    const detected = wireAgent ?? wire;
-    const detectedName =
-      optionalStringField(detected, "agent", 128) ?? optionalStringField(detected, "display_agent", 128);
-    let session: { kind: "id" | "path"; displayValue?: string } | undefined;
-    if (wireAgent && isRecord(wireAgent.agent_session)) {
-      const kind =
-        wireAgent.agent_session.kind === "path" ? "path" : wireAgent.agent_session.kind === "id" ? "id" : null;
-      const value = typeof wireAgent.agent_session.value === "string" ? wireAgent.agent_session.value : "";
-      if (kind) session = { kind, displayValue: safeSessionDisplay(value, kind) };
-    }
-    return {
-      id,
-      terminalId: idField(wire, "terminal_id"),
-      workspaceId: idField(wire, "workspace_id"),
-      tabId: idField(wire, "tab_id"),
-      title:
-        optionalStringField(wire, "label", 256) ??
-        optionalStringField(wire, "title", 256) ??
-        optionalStringField(wire, "terminal_title_stripped", 256),
-      cwd: optionalStringField(wire, "cwd"),
-      foregroundCwd: optionalStringField(wire, "foreground_cwd"),
-      focused: wire.focused === true,
-      alive: true,
-      revision: numberField(wire, "revision"),
-      ...(detectedName
-        ? {
-            agent: {
-              name: wireAgent ? optionalStringField(wireAgent, "name", 256) : undefined,
-              kind: agentKind(detectedName),
-              state: agentState(detected.agent_status),
-              ...(session ? { session } : {}),
-              launchPending: wireAgent?.launch_pending === true,
-              interactiveReady: wireAgent?.interactive_ready === true,
-              stateChangeSeq:
-                wireAgent && Number.isSafeInteger(wireAgent.state_change_seq)
-                  ? Number(wireAgent.state_change_seq)
-                  : undefined,
-            },
-          }
-        : {}),
-    };
-  });
-  const paneIdsByTab = new Map<string, string[]>();
-  for (const pane of panes) {
-    const paneIds = paneIdsByTab.get(pane.tabId);
-    if (paneIds) paneIds.push(pane.id);
-    else paneIdsByTab.set(pane.tabId, [pane.id]);
-  }
-  const tabs = snapshot.tabs.filter(isRecord).map((wire) => {
-    const id = idField(wire, "tab_id");
-    return {
-      id,
-      workspaceId: idField(wire, "workspace_id"),
-      name: optionalStringField(wire, "label", 256),
-      focused: wire.focused === true,
-      paneIds: paneIdsByTab.get(id) ?? [],
-    };
-  });
-  const tabsByWorkspace = new Map<string, HerdrTab[]>();
-  for (const tab of tabs) {
-    const workspaceTabs = tabsByWorkspace.get(tab.workspaceId);
-    if (workspaceTabs) workspaceTabs.push(tab);
-    else tabsByWorkspace.set(tab.workspaceId, [tab]);
-  }
-  const workspaces = snapshot.workspaces.filter(isRecord).map((wire) => {
-    const id = idField(wire, "workspace_id");
-    const workspaceTabs = tabsByWorkspace.get(id) ?? [];
-    const activeTab = workspaceTabs.find((tab) => tab.focused) ?? workspaceTabs[0];
-    return {
-      id,
-      name: optionalStringField(wire, "label", 256),
-      focused: wire.focused === true,
-      rootPaneId: activeTab?.paneIds[0],
-      tabs: workspaceTabs,
-    };
-  });
-  return {
-    sourceGeneration,
-    revision: previousRevision + 1,
-    receivedAt: Date.now(),
-    stale: false,
-    focusedWorkspaceId: typeof snapshot.focused_workspace_id === "string" ? snapshot.focused_workspace_id : undefined,
-    focusedTabId: typeof snapshot.focused_tab_id === "string" ? snapshot.focused_tab_id : undefined,
-    focusedPaneId: typeof snapshot.focused_pane_id === "string" ? snapshot.focused_pane_id : undefined,
-    workspaces,
-    panes,
-  };
-}
 
 export class HerdrBridge {
   private descriptor = herdrRuntimeController.get();
@@ -265,6 +119,8 @@ export class HerdrBridge {
   private refreshTimer: ReturnType<typeof setTimeout> | null = null;
   private refreshPromise: Promise<HerdrFleetSnapshot> | null = null;
   private refreshPending = false;
+  private followUpRefresh: Promise<HerdrFleetSnapshot> | null = null;
+  private lastEventRefreshAt = 0;
   private snapshotInFlight = false;
   private eventsDirtyDuringSnapshot = false;
   private desiredConnection = false;
@@ -275,6 +131,8 @@ export class HerdrBridge {
   private waits = new Map<string, AbortController>();
   private readonly runtimeListeners = new Set<(snapshot: HerdrRuntimeSnapshot) => void>();
   private readonly terminals: HerdrTerminalRegistry;
+  private readonly agentStatus = new HerdrAgentStatusStream(() => this.handleFleetEvent());
+  private readonly attention = new HerdrAttentionTracker((attention) => this.options.onAttention?.(attention));
 
   constructor(
     private readonly server: RpcServer,
@@ -395,7 +253,7 @@ export class HerdrBridge {
       this.options.createClient?.(this.descriptor.endpoint) ?? new HerdrSocketClient(this.descriptor.endpoint);
     try {
       await client.assertSafeEndpoint();
-      const pong = await client.request<JsonRecord>({ method: HERDR_V20_METHODS.ping, params: {} });
+      const pong = await client.request<JsonRecord>({ method: HERDR_V22_METHODS.ping, params: {} });
       if (pong.type !== "pong" || pong.protocol !== HERDR_PROTOCOL_VERSION) {
         throw new HerdrBridgeError(
           "HERDR_PROTOCOL_UNSUPPORTED",
@@ -442,8 +300,7 @@ export class HerdrBridge {
         this.stopEvents?.();
         this.stopEvents = null;
       }
-      const result = await client.request<JsonRecord>({ method: HERDR_V20_METHODS.snapshot, params: {} });
-      this.snapshotInFlight = false;
+      const result = await client.request<JsonRecord>({ method: HERDR_V22_METHODS.snapshot, params: {} });
       if (generation !== this.generation) return this.getRuntime();
       this.fleet = mapFleet(result, this.fleet.revision, this.descriptor.hostGeneration ?? 0);
       this.server.emit("herdr.fleet", "*", this.getFleet());
@@ -472,6 +329,9 @@ export class HerdrBridge {
         ...(subscriptionError ? { error: subscriptionError.toPublic() } : {}),
       });
       if (subscriptionError && this.shouldAutoReconnect()) this.scheduleReconnect();
+      // Events stay queued until the runtime accepts reads; refreshing earlier would look like a lost connection.
+      this.snapshotInFlight = false;
+      this.followAgentStates();
       if (this.eventsDirtyDuringSnapshot) {
         this.eventsDirtyDuringSnapshot = false;
         this.scheduleSnapshotRefresh();
@@ -528,6 +388,8 @@ export class HerdrBridge {
     this.eventsDirtyDuringSnapshot = false;
     this.stopEvents?.();
     this.stopEvents = null;
+    this.agentStatus.stop();
+    this.attention.reset();
     this.client = null;
     const closeTerminals = this.terminals.closeAll(true);
     this.terminalTeardownPromise = Promise.allSettled([this.terminalTeardownPromise, closeTerminals]).then(
@@ -541,8 +403,14 @@ export class HerdrBridge {
 
   async refreshSnapshot(): Promise<HerdrFleetSnapshot> {
     if (this.refreshPromise) {
-      this.refreshPending = true;
-      return this.refreshPromise;
+      // The running snapshot may predate what the caller just changed, so share one that starts after it.
+      this.followUpRefresh ??= this.refreshPromise
+        .catch(() => undefined)
+        .then(() => {
+          this.followUpRefresh = null;
+          return this.refreshSnapshot();
+        });
+      return this.followUpRefresh;
     }
     const promise = this.refreshSnapshotOnce();
     this.refreshPromise = promise;
@@ -560,7 +428,7 @@ export class HerdrBridge {
   private async refreshSnapshotOnce(): Promise<HerdrFleetSnapshot> {
     const client = this.requireReadable();
     const generation = this.generation;
-    const result = await client.request<JsonRecord>({ method: HERDR_V20_METHODS.snapshot, params: {} });
+    const result = await client.request<JsonRecord>({ method: HERDR_V22_METHODS.snapshot, params: {} });
     if (generation !== this.generation || client !== this.client) return this.getFleet();
     try {
       this.fleet = mapFleet(result, this.fleet.revision, this.descriptor.hostGeneration ?? 0);
@@ -570,10 +438,24 @@ export class HerdrBridge {
       throw mapped;
     }
     this.server.emit("herdr.fleet", "*", this.getFleet());
+    this.followAgentStates();
     return this.getFleet();
   }
 
-  async createWorkspace(cwd: string, name?: string): Promise<{ workspaceId: string; rootPaneId: string }> {
+  private followAgentStates(): void {
+    if (!this.client || this.runtime.status !== "ready") return;
+    this.attention.observe(this.fleet.panes);
+    this.agentStatus.update(
+      this.client,
+      this.fleet.panes.filter((pane) => pane.agent).map((pane) => pane.id),
+    );
+  }
+
+  async createWorkspace(
+    cwd: string,
+    name?: string,
+    focus = true,
+  ): Promise<{ workspaceId: string; rootPaneId: string }> {
     if (
       typeof cwd !== "string" ||
       !cwd ||
@@ -585,8 +467,8 @@ export class HerdrBridge {
     }
     await this.assertCwdAllowed(cwd);
     const result = await this.requireReady().request<JsonRecord>({
-      method: HERDR_V20_METHODS.workspaceCreate,
-      params: { cwd, focus: true, ...(name ? { label: name } : {}), env: {} },
+      method: HERDR_V22_METHODS.workspaceCreate,
+      params: { cwd, focus, ...(name ? { label: name } : {}), env: {} },
     });
     if (result.type !== "workspace_created" || !isRecord(result.workspace) || !isRecord(result.root_pane)) {
       throw new HerdrBridgeError("HERDR_SCHEMA_INVALID", "Herdr workspace response is invalid.");
@@ -601,7 +483,7 @@ export class HerdrBridge {
   async focusWorkspace(workspaceId: string): Promise<{ workspaceId: string }> {
     const workspace = this.requireWorkspace(workspaceId);
     const result = await this.requireReady().request<JsonRecord>({
-      method: HERDR_V20_METHODS.workspaceFocus,
+      method: HERDR_V22_METHODS.workspaceFocus,
       params: { workspace_id: workspace.id },
     });
     if (
@@ -621,7 +503,7 @@ export class HerdrBridge {
       throw new HerdrBridgeError("HERDR_INVALID_REQUEST", "Workspace name is invalid.");
     }
     const result = await this.requireReady().request<JsonRecord>({
-      method: HERDR_V20_METHODS.workspaceRename,
+      method: HERDR_V22_METHODS.workspaceRename,
       params: { workspace_id: workspace.id, label: name },
     });
     if (
@@ -639,7 +521,7 @@ export class HerdrBridge {
   async closeWorkspace(workspaceId: string): Promise<{ workspaceId: string; closed: true }> {
     const workspace = this.requireWorkspace(workspaceId);
     const result = await this.requireReady().request<JsonRecord>({
-      method: HERDR_V20_METHODS.workspaceClose,
+      method: HERDR_V22_METHODS.workspaceClose,
       params: { workspace_id: workspace.id },
     });
     if (result.type !== "ok") {
@@ -669,7 +551,7 @@ export class HerdrBridge {
     }
     await this.assertCwdAllowed(cwd);
     const result = await this.requireReady().request<JsonRecord>({
-      method: HERDR_V20_METHODS.tabCreate,
+      method: HERDR_V22_METHODS.tabCreate,
       params: {
         workspace_id: workspace.id,
         cwd,
@@ -698,7 +580,7 @@ export class HerdrBridge {
   async focusTab(tabId: string): Promise<{ workspaceId: string; tabId: string }> {
     const tab = this.requireTab(tabId);
     const result = await this.requireReady().request<JsonRecord>({
-      method: HERDR_V20_METHODS.tabFocus,
+      method: HERDR_V22_METHODS.tabFocus,
       params: { tab_id: tab.id },
     });
     if (
@@ -719,7 +601,7 @@ export class HerdrBridge {
       throw new HerdrBridgeError("HERDR_INVALID_REQUEST", "Tab name is invalid.");
     }
     const result = await this.requireReady().request<JsonRecord>({
-      method: HERDR_V20_METHODS.tabRename,
+      method: HERDR_V22_METHODS.tabRename,
       params: { tab_id: tab.id, label: name },
     });
     if (
@@ -745,7 +627,7 @@ export class HerdrBridge {
     }
     if (cwd) await this.assertCwdAllowed(cwd);
     const result = await this.requireReady().request<JsonRecord>({
-      method: HERDR_V20_METHODS.paneSplit,
+      method: HERDR_V22_METHODS.paneSplit,
       params: {
         target_pane_id: target.id,
         direction: direction === "horizontal" ? "right" : "down",
@@ -769,7 +651,7 @@ export class HerdrBridge {
     }
     const lines = Math.max(1, Math.min(10_000, Math.ceil(maxBytes / 80)));
     const result = await this.requireReady().request<JsonRecord>({
-      method: HERDR_V20_METHODS.paneRead,
+      method: HERDR_V22_METHODS.paneRead,
       params: { pane_id: paneId, source: "recent_unwrapped", lines, format: "text", strip_ansi: true },
     });
     if (result.type !== "pane_read" || !isRecord(result.read) || typeof result.read.text !== "string") {
@@ -785,7 +667,7 @@ export class HerdrBridge {
   async getPaneProcessInfo(paneId: string): Promise<HerdrPaneProcessSummary> {
     const pane = this.requirePane(paneId);
     const result = await this.requireReady().request<JsonRecord>({
-      method: HERDR_V20_METHODS.paneProcessInfo,
+      method: HERDR_V22_METHODS.paneProcessInfo,
       params: { pane_id: pane.id },
     });
     if (
@@ -856,7 +738,7 @@ export class HerdrBridge {
       !Number.isSafeInteger(timeoutMs) ||
       Number(timeoutMs) < 100 ||
       Number(timeoutMs) > HERDR_AGENT_WAIT_MAX_MS ||
-      !isId(requestId) ||
+      !isHerdrObjectId(requestId) ||
       this.waits.has(requestId)
     ) {
       throw new HerdrBridgeError("HERDR_INVALID_REQUEST", "Pane output wait parameters are invalid.");
@@ -865,7 +747,7 @@ export class HerdrBridge {
     this.waits.set(requestId, controller);
     try {
       const result = await this.requireReady().request<JsonRecord>({
-        method: HERDR_V20_METHODS.paneWaitForOutput,
+        method: HERDR_V22_METHODS.paneWaitForOutput,
         params: {
           pane_id: pane.id,
           source: "recent_unwrapped",
@@ -907,7 +789,7 @@ export class HerdrBridge {
   async focusPane(paneId: string): Promise<{ paneId: string; workspaceId: string; tabId: string }> {
     const pane = this.requirePane(paneId);
     const result = await this.requireReady().request<JsonRecord>({
-      method: HERDR_V20_METHODS.paneFocus,
+      method: HERDR_V22_METHODS.paneFocus,
       params: { pane_id: pane.id },
     });
     if (
@@ -929,7 +811,7 @@ export class HerdrBridge {
       throw new HerdrBridgeError("HERDR_INVALID_REQUEST", "Pane name is invalid.");
     }
     const result = await this.requireReady().request<JsonRecord>({
-      method: HERDR_V20_METHODS.paneRename,
+      method: HERDR_V22_METHODS.paneRename,
       params: { pane_id: pane.id, label: name },
     });
     if (
@@ -947,7 +829,7 @@ export class HerdrBridge {
   async closePane(paneId: string): Promise<{ paneId: string; workspaceId: string; tabId: string; closed: true }> {
     const pane = this.requirePane(paneId);
     const result = await this.requireReady().request<JsonRecord>({
-      method: HERDR_V20_METHODS.paneClose,
+      method: HERDR_V22_METHODS.paneClose,
       params: { pane_id: pane.id },
     });
     if (result.type !== "ok") {
@@ -967,16 +849,48 @@ export class HerdrBridge {
     if (pane.agent) {
       throw new HerdrBridgeError("HERDR_AGENT_NOT_READY", "The Herdr pane already has a managed Agent.");
     }
-    const result = await this.requireReady().request<JsonRecord>({
-      method: HERDR_V20_METHODS.agentStart,
-      params: { name: kind, kind, pane_id: paneId, args: [], timeout_ms: 60_000 },
-      timeoutMs: 65_000,
+    const taken = new Set(this.fleet.panes.flatMap((candidate) => candidate.agent?.name ?? []));
+    const shellDeadline = Date.now() + SHELL_STARTUP_TIMEOUT_MS;
+    const start = async (name: string): Promise<JsonRecord> => {
+      for (;;) {
+        try {
+          return await this.requireReady().request<JsonRecord>({
+            method: HERDR_V22_METHODS.agentStart,
+            params: { name, kind, pane_id: paneId, args: [], timeout_ms: 60_000 },
+            timeoutMs: 65_000,
+          });
+        } catch (error) {
+          if (asHerdrError(error).code !== "HERDR_PANE_BUSY" || Date.now() >= shellDeadline) throw error;
+          if (!(await this.shellIsStarting(paneId))) throw error;
+          await new Promise((resolve) => setTimeout(resolve, SHELL_STARTUP_POLL_MS));
+        }
+      }
+    };
+    const name = nextAgentName(kind, taken);
+    const result = await start(name).catch(async (error) => {
+      if (asHerdrError(error).code !== "HERDR_AGENT_NAME_TAKEN") throw error;
+      // Another client took the name after our snapshot. Herdr rejects it before starting anything.
+      const fleet = await this.refreshSnapshot();
+      for (const candidate of fleet.panes) if (candidate.agent?.name) taken.add(candidate.agent.name);
+      return start(nextAgentName(kind, taken.add(name)));
     });
     if (result.type !== "agent_started" || !isRecord(result.agent)) {
       throw new HerdrBridgeError("HERDR_SCHEMA_INVALID", "Herdr agent start response is invalid.");
     }
     await this.refreshSnapshot();
     return { paneId, state: agentState(result.agent.agent_status) };
+  }
+
+  /** A new pane counts as busy while its shell runs the user's startup files, as it does while a program runs. */
+  private async shellIsStarting(paneId: string): Promise<boolean> {
+    // Windows has no foreground process group to tell the two apart.
+    if (process.platform === "win32") return true;
+    const result = await this.requireReady().request<JsonRecord>({
+      method: HERDR_V22_METHODS.paneProcessInfo,
+      params: { pane_id: paneId },
+    });
+    const info = isRecord(result.process_info) ? result.process_info : {};
+    return typeof info.shell_pid === "number" && info.shell_pid === info.foreground_process_group_id;
   }
 
   async explainAgent(paneId: string): Promise<HerdrAgentExplanation> {
@@ -997,7 +911,7 @@ export class HerdrBridge {
     let result: JsonRecord;
     try {
       result = await this.requireReady().request<JsonRecord>({
-        method: HERDR_V20_METHODS.agentExplain,
+        method: HERDR_V22_METHODS.agentExplain,
         params: { target: pane.id },
       });
     } catch (error) {
@@ -1085,7 +999,7 @@ export class HerdrBridge {
     const pane = this.requirePane(paneId);
     if (!pane.agent) throw new HerdrBridgeError("HERDR_AGENT_NOT_READY", "No Agent is detected in this pane.");
     const result = await this.requireReady().request<JsonRecord>({
-      method: HERDR_V20_METHODS.agentFocus,
+      method: HERDR_V22_METHODS.agentFocus,
       params: { target: pane.id },
     });
     if (result.type !== "agent_info" || !isRecord(result.agent) || idField(result.agent, "pane_id") !== pane.id) {
@@ -1104,11 +1018,11 @@ export class HerdrBridge {
     if (!isHerdrAgentAlias(name)) {
       throw new HerdrBridgeError(
         "HERDR_INVALID_REQUEST",
-        "Agent name must be a lowercase slug of 1 to 64 letters, digits, underscores, or hyphens.",
+        `Agent name must be a lowercase slug of 1 to ${HERDR_AGENT_ALIAS_MAX_LENGTH} letters, digits, underscores, or hyphens.`,
       );
     }
     const result = await this.requireReady().request<JsonRecord>({
-      method: HERDR_V20_METHODS.agentRename,
+      method: HERDR_V22_METHODS.agentRename,
       params: { target: pane.id, name },
     });
     if (
@@ -1134,7 +1048,7 @@ export class HerdrBridge {
     if (!pane.agent) throw new HerdrBridgeError("HERDR_AGENT_NOT_READY", "No Agent is detected in this pane.");
     const agentKind = pane.agent.kind;
     const result = await this.requireReady().request<JsonRecord>({
-      method: HERDR_V20_METHODS.paneClose,
+      method: HERDR_V22_METHODS.paneClose,
       params: { pane_id: pane.id },
     });
     if (result.type !== "ok") {
@@ -1161,7 +1075,7 @@ export class HerdrBridge {
       throw new HerdrBridgeError("HERDR_INVALID_REQUEST", "Agent prompt is invalid.");
     }
     const result = await this.requireReady().request<JsonRecord>({
-      method: HERDR_V20_METHODS.agentPrompt,
+      method: HERDR_V22_METHODS.agentPrompt,
       params: { target: paneId, text: prompt },
       timeoutMs: 30_000,
     });
@@ -1183,7 +1097,7 @@ export class HerdrBridge {
       throw new HerdrBridgeError("HERDR_INVALID_REQUEST", "Agent keys are invalid.");
     }
     const result = await this.requireReady().request<JsonRecord>({
-      method: HERDR_V20_METHODS.agentSendKeys,
+      method: HERDR_V22_METHODS.agentSendKeys,
       params: { target: paneId, keys },
     });
     if (result.type !== "agent_info" || !isRecord(result.agent) || idField(result.agent, "pane_id") !== paneId) {
@@ -1207,7 +1121,7 @@ export class HerdrBridge {
       !Number.isSafeInteger(timeoutMs) ||
       Number(timeoutMs) < 100 ||
       Number(timeoutMs) > HERDR_AGENT_WAIT_MAX_MS ||
-      !isId(requestId) ||
+      !isHerdrObjectId(requestId) ||
       this.waits.has(requestId)
     ) {
       throw new HerdrBridgeError("HERDR_INVALID_REQUEST", "Agent wait parameters are invalid.");
@@ -1216,7 +1130,7 @@ export class HerdrBridge {
     this.waits.set(requestId, controller);
     try {
       const result = await this.requireReady().request<JsonRecord>({
-        method: HERDR_V20_METHODS.agentWait,
+        method: HERDR_V22_METHODS.agentWait,
         params: { target: paneId, until: states, timeout_ms: timeoutMs },
         timeoutMs: Number(timeoutMs) + 2_000,
         signal: controller.signal,
@@ -1238,7 +1152,7 @@ export class HerdrBridge {
   }
 
   cancelWait(requestId: unknown): void {
-    if (!isId(requestId)) throw new HerdrBridgeError("HERDR_INVALID_REQUEST", "Wait request id is invalid.");
+    if (!isHerdrObjectId(requestId)) throw new HerdrBridgeError("HERDR_INVALID_REQUEST", "Wait request id is invalid.");
     this.waits.get(requestId)?.abort();
     this.waits.delete(requestId);
   }
@@ -1458,11 +1372,9 @@ export class HerdrBridge {
         }
       };
       stopUnderlying = client.subscribe(
-        HERDR_V20_EVENT_SUBSCRIPTIONS,
+        HERDR_V22_EVENT_SUBSCRIPTIONS,
         () => {
-          if (generation !== this.generation || client !== this.client) return;
-          if (this.snapshotInFlight) this.eventsDirtyDuringSnapshot = true;
-          else this.scheduleSnapshotRefresh();
+          if (generation === this.generation && client === this.client) this.handleFleetEvent();
         },
         (error) => {
           if (generation !== this.generation || client !== this.client) return;
@@ -1485,6 +1397,11 @@ export class HerdrBridge {
     });
   }
 
+  private handleFleetEvent(): void {
+    if (this.snapshotInFlight) this.eventsDirtyDuringSnapshot = true;
+    else this.scheduleSnapshotRefresh();
+  }
+
   private scheduleSnapshotRefresh(): void {
     if (this.refreshPromise) {
       this.refreshPending = true;
@@ -1492,12 +1409,17 @@ export class HerdrBridge {
     }
     if (this.refreshTimer) return;
     const generation = this.generation;
-    this.refreshTimer = setTimeout(() => {
-      this.refreshTimer = null;
-      void this.refreshSnapshot().catch((error) => {
-        if (generation === this.generation && this.client) this.handleConnectionLoss(asHerdrError(error));
-      });
-    }, 100);
+    const delay = Math.max(100, this.lastEventRefreshAt + EVENT_REFRESH_INTERVAL_MS - Date.now());
+    this.refreshTimer = setTimeout(
+      () => {
+        this.refreshTimer = null;
+        this.lastEventRefreshAt = Date.now();
+        void this.refreshSnapshot().catch((error) => {
+          if (generation === this.generation && this.client) this.handleConnectionLoss(asHerdrError(error));
+        });
+      },
+      Math.min(delay, EVENT_REFRESH_INTERVAL_MS),
+    );
     this.refreshTimer.unref();
   }
 

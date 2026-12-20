@@ -95,7 +95,7 @@ export async function runPanelTabChecks(win: BrowserWindow): Promise<void> {
     assert.deepEqual((await order("tool")).slice(0, 2), ["browser", "explorer"]);
     await movePointer(first, second, true);
     assert.deepEqual(await order("file"), [second, first]);
-    await movePointer(second, "herdr-terminal");
+    await movePointer(second, "processes");
     await movePointer(second, first, true, true);
     assert.deepEqual(await order("file"), [second, first]);
     const selectedFile = () =>

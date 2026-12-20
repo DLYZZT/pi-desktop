@@ -35,7 +35,7 @@ test("Herdr extension confirmations localize semantic content without parsing fa
     {
       title: "Close Herdr Agent pane",
       message:
-        "Close the grok Agent by closing pane w1:p1? Herdr v0.8.2 cannot stop only the Agent; the pane and every process in it will terminate.",
+        "Close the grok Agent by closing pane w1:p1? Herdr v0.9.5 cannot stop only the Agent; the pane and every process in it will terminate.",
     },
   );
 });

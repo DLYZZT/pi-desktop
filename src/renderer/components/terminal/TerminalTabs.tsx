@@ -1,8 +1,11 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { type Ref, useLayoutEffect, useRef, useState } from "react";
 import { worktreePathsEqual } from "@shared/worktree-path";
 import { useI18n } from "@/i18n";
 import { getFileName } from "@/lib/file-paths";
 import { terminalRegistry, type TerminalEntry } from "@/lib/terminal-registry";
+import { agentPaneLabel } from "@/lib/agent-terminal-tabs";
+import { agentListLabel, AgentTab, type AgentTabsModel } from "./AgentTabs";
+import { NewTerminalMenu } from "./NewTerminalMenu";
 import "./terminal-tabs.css";
 
 export function terminalLabel(entry: TerminalEntry): string {
@@ -20,10 +23,12 @@ export function TerminalTabs({
   otherCount,
   showAll,
   creating,
+  agents,
   onSelect,
   onClose,
   onNew,
   onToggleProjects,
+  agentMenuRef,
 }: {
   entries: readonly TerminalEntry[];
   activeId: string | null;
@@ -31,13 +36,22 @@ export function TerminalTabs({
   otherCount: number;
   showAll: boolean;
   creating: boolean;
+  /** Null while Herdr is turned off. */
+  agents: AgentTabsModel | null;
   onSelect: (id: string, focusShell?: boolean) => void;
   onClose: (entry: TerminalEntry) => void;
   onNew: () => void;
   onToggleProjects: () => void;
+  agentMenuRef: Ref<() => void>;
 }) {
   const { t } = useI18n();
   const strip = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ left: false, right: false });
+  const overflow = edges.left || edges.right;
+  const scroll = (direction: number) => {
+    const list = strip.current;
+    if (list) list.scrollLeft += direction * Math.max(48, list.clientWidth - 32);
+  };
   const [editing, setEditing] = useState<string | null>(null);
   const listLabel = t("terminalList", "Open terminals");
   const rename = t("terminalRename", "Rename terminal");
@@ -48,19 +62,41 @@ export function TerminalTabs({
   useLayoutEffect(() => {
     const list = strip.current;
     const tab = list?.querySelector<HTMLElement>('[data-selected="true"]');
-    if (!list || !tab) return;
+    if (!list) return;
+    const update = () => {
+      const wide = list.scrollWidth > (list.parentElement?.clientWidth ?? list.clientWidth) + 1;
+      const left = wide && list.scrollLeft > 1;
+      const right = wide && list.scrollLeft + list.clientWidth < list.scrollWidth - 1;
+      setEdges((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+    };
     const reveal = () => {
+      update();
+      if (!tab) return;
       const bounds = list.getBoundingClientRect();
       const rect = tab.getBoundingClientRect();
       if (rect.left < bounds.left) list.scrollLeft -= bounds.left - rect.left;
       else if (rect.right > bounds.right) list.scrollLeft += rect.right - bounds.right;
     };
     reveal();
+    list.addEventListener("scroll", update);
     const observer = new ResizeObserver(reveal);
     observer.observe(list);
     for (const child of list.children) observer.observe(child);
-    return () => observer.disconnect();
-  }, [activeId, entries.length, editing]);
+    return () => {
+      list.removeEventListener("scroll", update);
+      observer.disconnect();
+    };
+  }, [activeId, agents?.activeId, agents?.tabs.length, entries.length, editing]);
+
+  const agentTabs = agents?.tabs ?? [];
+  // Stay in the tab list: the next arrow key must not go to a terminal.
+  const moveFrom = (index: number, step: -1 | 1) => {
+    const count = entries.length + agentTabs.length;
+    const next = (index + step + count) % count;
+    if (next < entries.length) onSelect(entries[next].info.terminalId, false);
+    else agents?.onSelect(agentTabs[next - entries.length].tab.terminalId);
+    strip.current?.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus();
+  };
 
   // An untouched name stays automatic and keeps following the shell's title.
   const finishRename = (id: string, input: HTMLInputElement) => {
@@ -70,85 +106,122 @@ export function TerminalTabs({
 
   return (
     <div className="terminal-toolbar">
-      <div
-        ref={strip}
-        role="tablist"
-        aria-label={listLabel}
-        className="terminal-tabs"
-        onWheel={(event) => {
-          if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) event.currentTarget.scrollLeft += event.deltaY;
-        }}
-      >
-        {entries.map((entry, index) => {
-          const { terminalId: id, cwd: initialDirectory } = entry.info;
-          const selected = id === activeId;
-          const label = terminalLabel(entry);
-          const running = isRunning(entry);
-          const closeLabel = running ? t("terminalEnd", "End terminal") : t("terminalClose", "Close terminal");
-          const launch = t("terminalStartedIn", "Started in {path}").replace("{path}", initialDirectory);
-          const elsewhere = !worktreePathsEqual(initialDirectory, cwd);
-          return (
-            <div key={id} className="terminal-chip" data-selected={selected}>
-              {editing === id ? (
-                <input
-                  aria-label={rename}
-                  maxLength={48}
-                  autoFocus
-                  defaultValue={entry.customTitle ?? entry.title}
-                  onFocus={(e) => e.currentTarget.select()}
-                  onBlur={(e) => finishRename(id, e.currentTarget)}
-                  onKeyDown={(e) => {
-                    if (e.nativeEvent.isComposing) return;
-                    if (e.key !== "Enter" && e.key !== "Escape") return;
-                    e.preventDefault();
-                    e.stopPropagation();
-                    // Moving the focus blurs this field, and blur saves.
-                    if (e.key === "Escape") e.currentTarget.value = e.currentTarget.defaultValue;
-                    finishRename(id, e.currentTarget);
-                    terminalRegistry.focus(id);
-                  }}
-                />
-              ) : (
+      <div className="terminal-nav">
+        {overflow && (
+          <button
+            type="button"
+            className="terminal-scroll"
+            aria-label={t("terminalScrollLeft", "Show earlier tabs")}
+            disabled={!edges.left}
+            onClick={() => scroll(-1)}
+          >
+            ‹
+          </button>
+        )}
+        <div
+          ref={strip}
+          role="tablist"
+          aria-label={listLabel}
+          className="terminal-tabs"
+          onWheel={(event) => {
+            if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) event.currentTarget.scrollLeft += event.deltaY;
+          }}
+        >
+          {entries.map((entry, index) => {
+            const { terminalId: id, cwd: initialDirectory } = entry.info;
+            const selected = id === activeId;
+            const label = terminalLabel(entry);
+            const running = isRunning(entry);
+            const closeLabel = running ? t("terminalEnd", "End terminal") : t("terminalClose", "Close terminal");
+            const launch = t("terminalStartedIn", "Started in {path}").replace("{path}", initialDirectory);
+            const elsewhere = !worktreePathsEqual(initialDirectory, cwd);
+            return (
+              <div key={id} className="terminal-chip" data-selected={selected}>
+                {editing === id ? (
+                  <input
+                    aria-label={rename}
+                    maxLength={48}
+                    autoFocus
+                    defaultValue={entry.customTitle ?? entry.title}
+                    onFocus={(e) => e.currentTarget.select()}
+                    onBlur={(e) => finishRename(id, e.currentTarget)}
+                    onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing) return;
+                      if (e.key !== "Enter" && e.key !== "Escape") return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      // Moving the focus blurs this field, and blur saves.
+                      if (e.key === "Escape") e.currentTarget.value = e.currentTarget.defaultValue;
+                      finishRename(id, e.currentTarget);
+                      terminalRegistry.focus(id);
+                    }}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    title={`${label}\n${launch}\n${t("terminalRenameHint", "Double-click or press F2 to rename")}`}
+                    onClick={() => onSelect(id)}
+                    onDoubleClick={() => setEditing(id)}
+                    onKeyDown={(e) => {
+                      if (e.key === "F2") {
+                        e.preventDefault();
+                        setEditing(id);
+                      } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                        e.preventDefault();
+                        moveFrom(index, e.key === "ArrowLeft" ? -1 : 1);
+                      }
+                    }}
+                  >
+                    <span className="terminal-dot" aria-hidden="true" data-running={running && !entry.stalled} />
+                    <span className="terminal-label">{label}</span>
+                    {elsewhere && <span className="terminal-directory">{getFileName(initialDirectory)}</span>}
+                  </button>
+                )}
                 <button
                   type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  title={`${label}\n${launch}\n${t("terminalRenameHint", "Double-click or press F2 to rename")}`}
-                  onClick={() => onSelect(id)}
-                  onDoubleClick={() => setEditing(id)}
-                  onKeyDown={(e) => {
-                    if (e.key === "F2") {
-                      e.preventDefault();
-                      setEditing(id);
-                    } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-                      e.preventDefault();
-                      const step = e.key === "ArrowLeft" ? -1 : 1;
-                      const next = (index + step + entries.length) % entries.length;
-                      // Stay in the tab list: the next arrow key must not go to the shell.
-                      onSelect(entries[next].info.terminalId, false);
-                      strip.current?.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus();
-                    }
-                  }}
+                  className="terminal-close"
+                  title={closeLabel}
+                  aria-label={`${closeLabel} ${label}`}
+                  onClick={() => onClose(entry)}
                 >
-                  <span className="terminal-dot" aria-hidden="true" data-running={running && !entry.stalled} />
-                  <span className="terminal-label">{label}</span>
-                  {elsewhere && <span className="terminal-directory">{getFileName(initialDirectory)}</span>}
+                  ×
                 </button>
-              )}
-              <button
-                type="button"
-                className="terminal-close"
-                title={closeLabel}
-                aria-label={`${closeLabel} ${label}`}
-                onClick={() => onClose(entry)}
-              >
-                ×
-              </button>
-            </div>
-          );
-        })}
+              </div>
+            );
+          })}
+          {entries.length > 0 && agentTabs.length > 0 && <span className="terminal-divider" aria-hidden="true" />}
+          {agentTabs.map((view, index) => {
+            const { terminalId } = view.tab;
+            return (
+              <AgentTab
+                key={terminalId}
+                view={view}
+                selected={terminalId === agents?.activeId}
+                cwd={cwd}
+                onSelect={() => agents?.onSelect(terminalId)}
+                onClose={() => agents?.onClose(terminalId)}
+                onMove={(step) => moveFrom(entries.length + index, step)}
+              />
+            );
+          })}
+        </div>
+        {overflow && (
+          <button
+            type="button"
+            className="terminal-scroll"
+            aria-label={t("terminalScrollRight", "Show later tabs")}
+            disabled={!edges.right}
+            onClick={() => scroll(1)}
+          >
+            ›
+          </button>
+        )}
       </div>
-      {entries.length > 1 && (
+      {(entries.length + agentTabs.length > 1 ||
+        !!agents?.available.length ||
+        (!activeId && !agents?.activeId && entries.length > 0)) && (
         <label className="terminal-tool terminal-picker" title={listLabel}>
           <svg
             width="14"
@@ -161,12 +234,41 @@ export function TerminalTabs({
           >
             <path d="m4 6 4 4 4-4" />
           </svg>
-          <select aria-label={listLabel} value={activeId ?? ""} onChange={(e) => onSelect(e.currentTarget.value)}>
+          <select
+            aria-label={listLabel}
+            value={activeId ?? agents?.activeId ?? ""}
+            onChange={(e) => {
+              const id = e.currentTarget.value;
+              const unopened = agents?.available.find((pane) => pane.terminalId === id);
+              if (unopened) agents?.onOpen(unopened);
+              else if (agentTabs.some(({ tab }) => tab.terminalId === id)) agents?.onSelect(id);
+              else if (id) onSelect(id);
+            }}
+          >
+            {!activeId && !agents?.activeId && <option value="" />}
             {entries.map((entry) => (
               <option key={entry.info.terminalId} value={entry.info.terminalId}>
                 {terminalLabel(entry)} · {getFileName(entry.info.cwd)}
               </option>
             ))}
+            {agentTabs.length > 0 && (
+              <optgroup label={t("agentTabsOpen", "Open Agents")}>
+                {agentTabs.map(({ tab, pane, starting }) => (
+                  <option key={tab.terminalId} value={tab.terminalId}>
+                    {agentListLabel(tab.label, tab.paneId, pane, starting, t)}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            {!!agents?.available.length && (
+              <optgroup label={t("agentTabsAvailable", "Other running Agents")}>
+                {agents.available.map((pane) => (
+                  <option key={pane.terminalId} value={pane.terminalId}>
+                    {agentListLabel(agentPaneLabel(pane), pane.id, pane, false, t)}
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </select>
         </label>
       )}
@@ -177,7 +279,10 @@ export function TerminalTabs({
           aria-label={filterLabel}
           title={filterLabel}
           aria-pressed={showAll}
-          onClick={onToggleProjects}
+          onClick={(event) => {
+            event.currentTarget.focus({ preventScroll: true });
+            onToggleProjects();
+          }}
         >
           <span>{filterLabel}</span>
           <span aria-hidden="true">
@@ -188,16 +293,13 @@ export function TerminalTabs({
           </span>
         </button>
       )}
-      <button
-        type="button"
-        disabled={creating || !cwd}
-        className="terminal-tool terminal-add"
-        title={t("terminalNew", "New terminal")}
-        aria-label={t("terminalNew", "New terminal")}
-        onClick={onNew}
-      >
-        +
-      </button>
+      <NewTerminalMenu
+        agentMenuRef={agentMenuRef}
+        cwd={cwd}
+        creating={creating}
+        launch={agents?.launch ?? null}
+        onNewShell={onNew}
+      />
     </div>
   );
 }
@@ -236,6 +338,7 @@ export function EndTerminalDialog({
     >
       <h3 id="end-terminal-title">{t("terminalEndConfirm", "End {name}?").replace("{name}", terminalLabel(entry))}</h3>
       <p id="end-terminal-detail">
+        <bdi className="terminal-confirm-target">{entry.info.cwd}</bdi>
         {t(
           "terminalEndDetail",
           "This ends the shell and interrupts running commands. Unsaved changes may be lost. Hide the panel to keep working in the background.",

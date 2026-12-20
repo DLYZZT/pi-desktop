@@ -123,7 +123,7 @@ jobs:
       - name: Run unit and handler tests
         run: npm test
 
-      - name: Download pinned Herdr v0.8.2 fixture (macOS/Linux)
+      - name: Download pinned Herdr v0.9.5 fixture (macOS/Linux)
         if: runner.os != 'Windows'
         env:
           GH_TOKEN: ${{ github.token }}

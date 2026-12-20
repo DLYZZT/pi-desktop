@@ -65,8 +65,8 @@ type ProbeResult = { version: string; protocol: number; schemaVersion: number; s
 
 const UNAVAILABLE_CATALOG: HerdrRuntimeCatalog = {
   schemaVersion: 1,
-  version: "0.8.2",
-  protocol: 20,
+  version: "0.9.5",
+  protocol: 22,
   apiSchemaVersion: 1,
   apiSchemaSha256: "0".repeat(64),
   license: "Apache-2.0",
@@ -447,7 +447,24 @@ export class HerdrRuntimeManager {
           ),
         });
       }
-      if (managedState.health !== "healthy" || managedState.activeVersion !== this.catalog.version) {
+      if (managedState.activeVersion !== this.catalog.version) {
+        // A Pi Desktop update can pin a newer Herdr than the private copy the user activated.
+        await this.serverSupervisor.stop();
+        return this.publish({
+          ...base,
+          error: publicError(
+            "HERDR_VERSION_TOO_OLD",
+            "This Pi Desktop release uses another Herdr version. Update the managed runtime in Developer Tools.",
+            false,
+            true,
+            {
+              action: "upgrade",
+              detail: { requiredVersion: this.catalog.version, actualVersion: managedState.activeVersion },
+            },
+          ),
+        });
+      }
+      if (managedState.health !== "healthy") {
         await this.serverSupervisor.stop();
         return this.publish({
           ...base,
@@ -604,7 +621,7 @@ export class HerdrRuntimeManager {
       );
     }
     // Managed binaries are pinned byte-for-byte to the catalog schema. Attach/custom
-    // binaries use protocol + schema-version compatibility so locally built 0.8.x
+    // binaries use protocol + schema-version compatibility so locally built 0.9.x
     // binaries remain usable without weakening the managed supply-chain boundary.
     if (source === "managed" && probe.schemaSha256 !== this.catalog.apiSchemaSha256) {
       return publicError(

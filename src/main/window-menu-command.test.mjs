@@ -16,7 +16,7 @@ function fixture(loading = false) {
         assert.equal(event, "did-finish-load");
         didFinishLoad = listener;
       },
-      send: (channel) => calls.push(`send:${channel}`),
+      send: (channel, ...args) => calls.push(["send", channel, ...args].join(":")),
     },
   };
   return { calls, window, finishLoad: () => didFinishLoad?.(), destroy: () => (destroyed = true) };
@@ -36,4 +36,11 @@ test("menu command waits for load and rechecks destruction before sending", () =
   state.finishLoad();
   assert.deepEqual(state.calls, ["show", "focus"]);
   sendWindowMenuCommand(() => null, "menu:new-session");
+});
+
+test("a command keeps its argument while the page is still loading", () => {
+  const state = fixture(true);
+  sendWindowMenuCommand(() => state.window, "herdr:open-pane", "w1:p1");
+  state.finishLoad();
+  assert.deepEqual(state.calls, ["show", "focus", "send:herdr:open-pane:w1:p1"]);
 });

@@ -1,9 +1,9 @@
-/** Stable Pi Desktop contract for the pinned Herdr v0.8.2 / protocol 20 adapter. */
+/** Stable Pi Desktop contract for the pinned Herdr v0.9.5 / protocol 22 adapter. */
 
-export const HERDR_PROTOCOL_VERSION = 20 as const;
+export const HERDR_PROTOCOL_VERSION = 22 as const;
 export const HERDR_SCHEMA_VERSION = 1 as const;
-export const HERDR_MIN_VERSION = "0.8.2" as const;
-export const HERDR_MAX_VERSION_EXCLUSIVE = "0.9.0" as const;
+export const HERDR_MIN_VERSION = "0.9.5" as const;
+export const HERDR_MAX_VERSION_EXCLUSIVE = "0.10.0" as const;
 
 export const HERDR_AGENT_KINDS = [
   "pi",
@@ -27,7 +27,9 @@ export const HERDR_AGENT_KINDS = [
   "kilo",
   "qodercli",
   "qwen",
+  "letta",
   "maki",
+  "muse",
 ] as const;
 export const HERDR_STARTABLE_AGENT_KINDS = [
   "pi",
@@ -46,7 +48,9 @@ export const HERDR_STARTABLE_AGENT_KINDS = [
 export const HERDR_AGENT_PROMPT_MAX_BYTES = 256 * 1024;
 export const HERDR_AGENT_WAIT_MAX_MS = 120_000;
 export const HERDR_PANE_READ_MAX_BYTES = 64 * 1024;
-export const HERDR_AGENT_ALIAS_PATTERN = "^[a-z][a-z0-9_-]{0,63}$" as const;
+/** Herdr rejects longer Agent names. */
+export const HERDR_AGENT_ALIAS_MAX_LENGTH = 32;
+export const HERDR_AGENT_ALIAS_PATTERN = "^[a-z][a-z0-9_-]{0,31}$" as const;
 
 export type HerdrAgentKind = (typeof HERDR_AGENT_KINDS)[number];
 export type HerdrStartableAgentKind = (typeof HERDR_STARTABLE_AGENT_KINDS)[number];
@@ -104,6 +108,18 @@ export interface HerdrSettings {
   releaseControlOnViewClose: boolean;
 }
 
+export const HERDR_NOTIFICATION_LEVELS = ["off", "blocked", "all"] as const;
+/** When to notify about external Agents while the window is in the background. Defaults to "blocked". */
+export type HerdrNotificationLevel = (typeof HERDR_NOTIFICATION_LEVELS)[number];
+
+/** Host → Main. Carries no terminal content and no path. */
+export interface HerdrAgentAttention {
+  paneId: string;
+  kind: HerdrAgentKindDisplay;
+  name?: string;
+  reason: "blocked" | "completed";
+}
+
 export const DEFAULT_HERDR_SETTINGS: HerdrSettings = {
   enabled: false,
   mode: "attach",
@@ -134,10 +150,13 @@ export type HerdrErrorCode =
   | "HERDR_SCHEMA_INVALID"
   | "HERDR_AGENT_KIND_UNSUPPORTED"
   | "HERDR_AGENT_BLOCKED"
+  | "HERDR_AGENT_NAME_TAKEN"
   | "HERDR_AGENT_NOT_READY"
   | "HERDR_AGENT_BINARY_MISSING"
   | "HERDR_PANE_NOT_FOUND"
+  | "HERDR_PANE_BUSY"
   | "HERDR_SESSION_NOT_FOUND"
+  | "HERDR_WORKSPACE_GROUP_OPEN"
   | "HERDR_CWD_FORBIDDEN"
   | "HERDR_CONTROLLER_LOST"
   | "HERDR_TERMINAL_STREAM_INVALID"
@@ -248,6 +267,8 @@ export interface HerdrTab {
 export interface HerdrPane {
   id: string;
   terminalId: string;
+  /** Grid advertised by the host layout. Observe streams crop to the requested grid. */
+  terminalGrid?: { cols: number; rows: number };
   workspaceId: string;
   tabId: string;
   title?: string;
@@ -267,6 +288,8 @@ export interface HerdrAgent {
   launchPending?: boolean;
   interactiveReady?: boolean;
   stateChangeSeq?: number;
+  /** Changes when the Agent finishes a piece of work; absent while it is doing something else. */
+  completionSeq?: number;
 }
 
 export interface HerdrAgentExplanation {
@@ -415,6 +438,34 @@ export function isHerdrSessionName(value: unknown): value is string {
     value !== ".." &&
     !value.startsWith("-") &&
     /^[A-Za-z0-9._-]+$/.test(value)
+  );
+}
+
+/** Identifiers Herdr hands out. Option-like values are refused because some reach a command line. */
+export function isHerdrObjectId(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length >= 1 &&
+    value.length <= 256 &&
+    !value.startsWith("-") &&
+    !/[\0\r\n]/.test(value)
+  );
+}
+
+export function isHerdrNotificationLevel(value: unknown): value is HerdrNotificationLevel {
+  return (HERDR_NOTIFICATION_LEVELS as readonly unknown[]).includes(value);
+}
+
+export function isHerdrAgentAttention(value: unknown): value is HerdrAgentAttention {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const { paneId, kind, name, reason } = value as Record<string, unknown>;
+  const isText = (text: unknown, max: number) =>
+    typeof text === "string" && text.length >= 1 && text.length <= max && !/[\u0000-\u001f\u007f]/.test(text);
+  return (
+    isHerdrObjectId(paneId) &&
+    isText(kind, 80) &&
+    (name === undefined || isText(name, 256)) &&
+    (reason === "blocked" || reason === "completed")
   );
 }
 

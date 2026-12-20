@@ -1,12 +1,14 @@
 import net from "node:net";
 import { lstat } from "node:fs/promises";
 import path from "node:path";
-import type { HerdrV20Method, JsonRecord } from "./protocol-v20";
-import { isRecord } from "./protocol-v20";
+import type { HerdrV22Method, JsonRecord } from "./protocol-v22";
+import { isRecord } from "./protocol-v22";
 import { HerdrBridgeError } from "./errors";
 
 const MAX_LINE_BYTES = 4 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 5_000;
+/** Pause before replacing a subscription Herdr dropped because this reader fell behind. */
+const EVENT_RESUBSCRIBE_DELAY_MS = 250;
 
 let requestSequence = 0;
 
@@ -16,11 +18,19 @@ function nextRequestId(scope = "request"): string {
 }
 
 type PendingRequest = {
-  method: HerdrV20Method;
+  method: HerdrV22Method;
   params: JsonRecord;
   timeoutMs?: number;
   signal?: AbortSignal;
 };
+
+/** Lifecycle events take only a type; pane-scoped ones also name their pane. */
+export type HerdrEventSubscription = string | { type: string; pane_id: string };
+
+/** Herdr subscribes to `pane.updated` but names the event `pane_updated`. Pane-scoped events keep the dot. */
+function eventName(type: string): string {
+  return type.replace(".", "_");
+}
 
 type EndpointIdentity = {
   dev: bigint;
@@ -31,13 +41,30 @@ function upstreamError(code: string, message: string): HerdrBridgeError {
   void message;
   if (code === "agent_blocked")
     return new HerdrBridgeError("HERDR_AGENT_BLOCKED", "The Herdr agent is blocked.", false);
+  // Herdr still answers while it shuts down. That is a lost connection, not a protocol violation.
+  if (code === "server_unavailable")
+    return new HerdrBridgeError("HERDR_ENDPOINT_UNAVAILABLE", "The selected Herdr Session is shutting down.", true);
   if (code === "timeout" || code === "agent_prompt_stalled") {
     return new HerdrBridgeError("HERDR_REQUEST_TIMEOUT", "The Herdr request timed out.", true);
   }
   if (code === "agent_not_running" || code === "agent_not_found" || code === "agent_explain_unavailable") {
     return new HerdrBridgeError("HERDR_AGENT_NOT_READY", "The Herdr agent is not ready.", false);
   }
-  if (code === "pane_not_found")
+  if (code === "workspace_group_close_required")
+    return new HerdrBridgeError(
+      "HERDR_WORKSPACE_GROUP_OPEN",
+      "This workspace still has linked worktree workspaces open, so Herdr kept all of them. Close the linked workspaces first.",
+    );
+  if (code === "agent_name_taken")
+    return new HerdrBridgeError(
+      "HERDR_AGENT_NAME_TAKEN",
+      "Another Agent in this Herdr Session already uses this name.",
+    );
+  if (code === "agent_pane_busy")
+    return new HerdrBridgeError("HERDR_PANE_BUSY", "Another program is running in this Herdr pane.");
+  if (code === "agent_start_input_failed")
+    return new HerdrBridgeError("HERDR_AGENT_NOT_READY", "The shell in this Herdr pane did not accept the command.");
+  if (code === "pane_not_found" || code === "agent_pane_not_found" || code === "agent_pane_unavailable")
     return new HerdrBridgeError("HERDR_PANE_NOT_FOUND", "The requested Herdr pane was not found.", false);
   if (code === "session_not_found")
     return new HerdrBridgeError("HERDR_SESSION_NOT_FOUND", "The requested Herdr Session was not found.", false);
@@ -213,98 +240,122 @@ export class HerdrSocketClient {
   }
 
   subscribe(
-    subscriptions: readonly string[],
+    subscriptions: readonly HerdrEventSubscription[],
     onEvent: (event: JsonRecord) => void,
     onClose: (error?: HerdrBridgeError) => void,
     onReady?: () => void,
   ): () => void {
-    let socket: net.Socket | null = null;
-    const id = nextRequestId("events");
-    let buffer = Buffer.alloc(0);
+    const requested = subscriptions.map((entry) => (typeof entry === "string" ? { type: entry } : entry));
+    const allowedEvents = new Set(requested.map(({ type }) => eventName(type)));
     let closed = false;
-    let started = false;
-    const allowedEvents = new Set(subscriptions);
+    let announced = false;
+    let socket: net.Socket | null = null;
+    let timer: ReturnType<typeof setTimeout>;
     const close = (error?: HerdrBridgeError) => {
       if (closed) return;
       closed = true;
-      clearTimeout(handshakeTimer);
+      clearTimeout(timer);
       socket?.destroy();
       onClose(error);
     };
-    const handshakeTimer = setTimeout(
-      () => close(new HerdrBridgeError("HERDR_REQUEST_TIMEOUT", "Herdr event subscription timed out.", true)),
-      DEFAULT_TIMEOUT_MS,
-    );
-    handshakeTimer.unref();
-    void this.createSafeConnection().then(
-      (connected) => {
-        if (closed) {
-          connected.destroy();
+    const open = () => {
+      const id = nextRequestId("events");
+      let buffer = Buffer.alloc(0);
+      let started = false;
+      let lost = false;
+      timer = setTimeout(
+        () => close(new HerdrBridgeError("HERDR_REQUEST_TIMEOUT", "Herdr event subscription timed out.", true)),
+        DEFAULT_TIMEOUT_MS,
+      );
+      timer.unref();
+      const onLine = (line: string) => {
+        let value: unknown;
+        try {
+          value = JSON.parse(line);
+        } catch {
+          close(new HerdrBridgeError("HERDR_SCHEMA_INVALID", "Herdr event stream returned invalid JSON."));
           return;
         }
-        socket = connected;
-        socket.write(
-          `${JSON.stringify({
-            id,
-            method: "events.subscribe",
-            params: { subscriptions: subscriptions.map((type) => ({ type })) },
-          })}\n`,
-        );
-        socket.on("data", (chunk) => {
-          buffer = Buffer.concat([buffer, chunk]);
-          if (buffer.length > MAX_LINE_BYTES) {
-            close(new HerdrBridgeError("HERDR_PROTOCOL_LIMIT_EXCEEDED", "Herdr event exceeded 4 MiB."));
-            return;
-          }
-          while (true) {
-            const newline = buffer.indexOf(0x0a);
-            if (newline === -1) break;
-            const line = buffer.subarray(0, newline).toString("utf8");
-            buffer = buffer.subarray(newline + 1);
-            let value: unknown;
-            try {
-              value = JSON.parse(line);
-            } catch {
-              close(new HerdrBridgeError("HERDR_SCHEMA_INVALID", "Herdr event stream returned invalid JSON."));
+        if (!isRecord(value)) return;
+        if (value.id === id) {
+          if (isRecord(value.error)) {
+            // Herdr reports a reader that fell behind, then ends the stream. Nothing else on the
+            // connection is wrong, so replace only this subscription and let the caller resync.
+            if (started && value.error.code === "events_lost") {
+              lost = true;
+              socket?.destroy();
+              timer = setTimeout(open, EVENT_RESUBSCRIBE_DELAY_MS);
+              timer.unref();
               return;
             }
-            if (!isRecord(value)) continue;
-            if (value.id === id) {
-              if (isRecord(value.error)) {
-                close(upstreamError(String(value.error.code), String(value.error.message)));
-                return;
-              }
-              if (!isRecord(value.result) || value.result.type !== "subscription_started" || started) {
-                close(new HerdrBridgeError("HERDR_SCHEMA_INVALID", "Herdr event subscription response is invalid."));
-                return;
-              }
-              started = true;
-              clearTimeout(handshakeTimer);
-              onReady?.();
-              continue;
-            }
-            if (!started || value.type !== "event" || !isRecord(value.event)) continue;
-            const eventType = value.event.type;
-            if (typeof eventType !== "string" || !allowedEvents.has(eventType)) continue;
-            onEvent(value);
+            close(upstreamError(String(value.error.code), String(value.error.message)));
+            return;
           }
-        });
-        socket.once("error", () =>
-          close(new HerdrBridgeError("HERDR_ENDPOINT_UNAVAILABLE", "Herdr event stream failed.", true)),
-        );
-        socket.once("end", () => close());
-      },
-      (error) =>
-        close(
-          error instanceof HerdrBridgeError
-            ? error
-            : new HerdrBridgeError("HERDR_ENDPOINT_UNAVAILABLE", "Herdr event stream failed.", true),
-        ),
-    );
+          if (!isRecord(value.result) || value.result.type !== "subscription_started" || started) {
+            close(new HerdrBridgeError("HERDR_SCHEMA_INVALID", "Herdr event subscription response is invalid."));
+            return;
+          }
+          started = true;
+          clearTimeout(timer);
+          if (announced) onEvent({ event: "resync", data: {} });
+          else {
+            announced = true;
+            onReady?.();
+          }
+          return;
+        }
+        if (!started || typeof value.event !== "string" || !isRecord(value.data)) return;
+        if (allowedEvents.has(eventName(value.event))) onEvent(value);
+      };
+      void this.createSafeConnection().then(
+        (connected) => {
+          if (closed) {
+            connected.destroy();
+            return;
+          }
+          socket = connected;
+          connected.write(
+            `${JSON.stringify({
+              id,
+              method: "events.subscribe",
+              params: { subscriptions: requested },
+            })}\n`,
+          );
+          connected.on("data", (chunk) => {
+            if (closed || lost) return;
+            buffer = Buffer.concat([buffer, chunk]);
+            if (buffer.length > MAX_LINE_BYTES) {
+              close(new HerdrBridgeError("HERDR_PROTOCOL_LIMIT_EXCEEDED", "Herdr event exceeded 4 MiB."));
+              return;
+            }
+            while (!closed && !lost) {
+              const newline = buffer.indexOf(0x0a);
+              if (newline === -1) break;
+              const line = buffer.subarray(0, newline).toString("utf8");
+              buffer = buffer.subarray(newline + 1);
+              onLine(line);
+            }
+          });
+          connected.once("error", () => {
+            if (!lost) close(new HerdrBridgeError("HERDR_ENDPOINT_UNAVAILABLE", "Herdr event stream failed.", true));
+          });
+          connected.once("end", () => {
+            if (!lost) close();
+          });
+        },
+        (error) =>
+          close(
+            error instanceof HerdrBridgeError
+              ? error
+              : new HerdrBridgeError("HERDR_ENDPOINT_UNAVAILABLE", "Herdr event stream failed.", true),
+          ),
+      );
+    };
+    open();
     return () => {
       if (closed) return;
       closed = true;
-      clearTimeout(handshakeTimer);
+      clearTimeout(timer);
       socket?.destroy();
     };
   }

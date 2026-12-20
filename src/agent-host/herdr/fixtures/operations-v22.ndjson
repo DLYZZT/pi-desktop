@@ -1,7 +1,7 @@
 {"id":"fixture:1","method":"ping","params":{}}
-{"id":"fixture:1","result":{"type":"pong","version":"0.8.2","protocol":20}}
+{"id":"fixture:1","result":{"type":"pong","version":"0.9.5","protocol":22}}
 {"id":"fixture:2","method":"session.snapshot","params":{}}
-{"id":"fixture:2","result":{"type":"session_snapshot","snapshot":{"version":"0.8.2","protocol":20,"workspaces":[],"tabs":[],"panes":[],"agents":[],"layouts":[]}}}
+{"id":"fixture:2","result":{"type":"session_snapshot","snapshot":{"version":"0.9.5","protocol":22,"workspaces":[],"tabs":[],"panes":[],"agents":[],"layouts":[]}}}
 {"id":"fixture:3","method":"workspace.create","params":{"cwd":"/tmp/project","focus":true,"label":"Project","env":{}}}
 {"id":"fixture:3","result":{"type":"workspace_created","workspace":{"workspace_id":"w1"},"root_pane":{"workspace_id":"w1","tab_id":"w1:t1","pane_id":"w1:p1"}}}
 {"id":"fixture:4","method":"tab.create","params":{"workspace_id":"w1","cwd":"/tmp/project","focus":false,"label":"Review","env":{}}}

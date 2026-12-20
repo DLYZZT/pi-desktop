@@ -19,7 +19,7 @@ async function loadRuntimeManager() {
   return modulePromise;
 }
 
-function fakeHerdr(directory, { version = "0.8.2", protocol = 20, schemaVersion = 1 } = {}) {
+function fakeHerdr(directory, { version = "0.9.5", protocol = 22, schemaVersion = 1 } = {}) {
   mkdirSync(directory, { recursive: true });
   const executable = path.join(directory, "herdr");
   writeFileSync(
@@ -45,10 +45,10 @@ function delayedPipeHerdr(directory) {
     [
       "#!/bin/sh",
       'if [ "$1" = "--version" ]; then',
-      "  (sleep 0.05; printf '%s\\n' 'herdr 0.8.2') &",
+      "  (sleep 0.05; printf '%s\\n' 'herdr 0.9.5') &",
       "  exit 0",
       "fi",
-      `  (sleep 0.05; printf '%s\\n' '${JSON.stringify({ schema_version: 1, protocol: 20 })}') &`,
+      `  (sleep 0.05; printf '%s\\n' '${JSON.stringify({ schema_version: 1, protocol: 22 })}') &`,
       "exit 0",
     ].join("\n"),
   );
@@ -82,8 +82,8 @@ function healthyComponentState() {
   return {
     componentId: "herdr",
     installed: true,
-    activeVersion: "0.8.2",
-    availableVersion: "0.8.2",
+    activeVersion: "0.9.5",
+    availableVersion: "0.9.5",
     health: "healthy",
     canInstall: false,
     canRepair: true,
@@ -95,7 +95,7 @@ function healthyInstaller() {
   return {
     inspect: healthyComponentState,
     async install() {
-      return "0.8.2";
+      return "0.9.5";
     },
     async remove() {},
   };
@@ -107,8 +107,8 @@ test("executable probes wait for inherited stdout pipes to close before parsing 
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const { probeHerdrExecutable } = await loadRuntimeManager();
   const result = await probeHerdrExecutable(delayedPipeHerdr(directory));
-  assert.equal(result.version, "0.8.2");
-  assert.equal(result.protocol, 20);
+  assert.equal(result.version, "0.9.5");
+  assert.equal(result.protocol, 22);
   assert.equal(result.schemaVersion, 1);
 });
 
@@ -126,8 +126,8 @@ test("Attach mode resolves system Herdr and an isolated named-session endpoint",
   });
 
   const descriptor = await manager.initialize(settings());
-  assert.equal(descriptor.version, "0.8.2");
-  assert.equal(descriptor.protocol, 20);
+  assert.equal(descriptor.version, "0.9.5");
+  assert.equal(descriptor.protocol, 22);
   assert.equal(descriptor.schemaVersion, 1);
   assert.equal(descriptor.binarySource, "system");
   assert.equal(descriptor.executable, realpathSync(executable));
@@ -153,8 +153,8 @@ test("background initialization publishes immediately and skips probes when disa
     async probe() {
       await probeBlocked;
       return {
-        version: "0.8.2",
-        protocol: 20,
+        version: "0.9.5",
+        protocol: 22,
         schemaVersion: 1,
         schemaSha256: catalog.apiSchemaSha256,
       };
@@ -215,7 +215,7 @@ test("Managed mode rejects schema hash drift while Attach uses versioned compati
   const directory = mkdtempSync(path.join(os.tmpdir(), "pi-herdr-runtime-schema-hash-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const userDataDir = path.join(directory, "user-data");
-  const managedExecutable = fakeHerdr(path.join(userDataDir, "herdr", "runtimes", "0.8.2", "darwin-arm64"));
+  const managedExecutable = fakeHerdr(path.join(userDataDir, "herdr", "runtimes", "0.9.5", "darwin-arm64"));
   const manager = new HerdrRuntimeManager({
     userDataDir,
     platform: "darwin",
@@ -231,12 +231,43 @@ test("Managed mode rejects schema hash drift while Attach uses versioned compati
   assert.equal(attached.error, undefined);
 });
 
+test("a managed runtime left by an older Pi Desktop asks for an update instead of a repair", async (t) => {
+  const { HerdrRuntimeManager } = await loadRuntimeManager();
+  const directory = mkdtempSync(path.join(os.tmpdir(), "pi-herdr-runtime-outdated-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const userDataDir = path.join(directory, "user-data");
+  fakeHerdr(path.join(userDataDir, "herdr", "runtimes", "0.8.2", "darwin-arm64"));
+  const manager = new HerdrRuntimeManager({
+    userDataDir,
+    platform: "darwin",
+    arch: "arm64",
+    env: { PATH: "", XDG_CONFIG_HOME: path.join(directory, "xdg") },
+    installer: {
+      inspect: () => ({ ...healthyComponentState(), activeVersion: "0.8.2", health: "unverified" }),
+      async install() {},
+      async remove() {},
+    },
+    serverSupervisor: {
+      setListener() {},
+      async ensureRunning() {
+        assert.fail("an outdated runtime must not start");
+      },
+      async stop() {},
+    },
+    probe: async () => assert.fail("an outdated runtime must not be probed"),
+  });
+
+  const descriptor = await manager.initialize(settings({ mode: "managed" }));
+  assert.equal(descriptor.error?.code, "HERDR_VERSION_TOO_OLD");
+  assert.deepEqual(descriptor.error?.detail, { requiredVersion: "0.9.5", actualVersion: "0.8.2" });
+});
+
 test("Managed mode verifies installer health before probing or spawning the runtime", async (t) => {
   const { HerdrRuntimeManager } = await loadRuntimeManager();
   const directory = mkdtempSync(path.join(os.tmpdir(), "pi-herdr-runtime-integrity-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const userDataDir = path.join(directory, "user-data");
-  fakeHerdr(path.join(userDataDir, "herdr", "runtimes", "0.8.2", "darwin-arm64"));
+  fakeHerdr(path.join(userDataDir, "herdr", "runtimes", "0.9.5", "darwin-arm64"));
   let probes = 0;
   let starts = 0;
   const manager = new HerdrRuntimeManager({
@@ -324,8 +355,10 @@ test("Attach compatibility is fail-closed for old and unknown Herdr protocols", 
   const cases = [
     { version: "0.7.1", protocol: 14, code: "HERDR_PROTOCOL_UNSUPPORTED" },
     { version: "0.8.0", protocol: 19, code: "HERDR_PROTOCOL_UNSUPPORTED" },
-    { version: "0.8.3", protocol: 21, code: "HERDR_PROTOCOL_UNSUPPORTED" },
-    { version: "0.9.0", protocol: 20, code: "HERDR_VERSION_UNSUPPORTED" },
+    { version: "0.8.2", protocol: 20, code: "HERDR_PROTOCOL_UNSUPPORTED" },
+    { version: "0.9.4", protocol: 22, code: "HERDR_VERSION_TOO_OLD" },
+    { version: "0.9.6", protocol: 23, code: "HERDR_PROTOCOL_UNSUPPORTED" },
+    { version: "0.10.0", protocol: 22, code: "HERDR_VERSION_UNSUPPORTED" },
   ];
   for (const [index, fixture] of cases.entries()) {
     const caseRoot = path.join(directory, String(index));
@@ -390,7 +423,7 @@ test("Managed owns the Session server while Attach and disabled settings only st
   const directory = mkdtempSync(path.join(os.tmpdir(), "pi-herdr-managed-server-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const userDataDir = path.join(directory, "user-data");
-  const managedDirectory = path.join(userDataDir, "herdr", "runtimes", "0.8.2", "darwin-arm64");
+  const managedDirectory = path.join(userDataDir, "herdr", "runtimes", "0.9.5", "darwin-arm64");
   const executable = fakeHerdr(managedDirectory);
   const catalog = JSON.parse(readFileSync(path.resolve("build/herdr/runtime-catalog.json"), "utf8"));
   const starts = [];
@@ -416,8 +449,8 @@ test("Managed owns the Session server while Attach and disabled settings only st
     serverSupervisor,
     async probe() {
       return {
-        version: "0.8.2",
-        protocol: 20,
+        version: "0.9.5",
+        protocol: 22,
         schemaVersion: 1,
         schemaSha256: catalog.apiSchemaSha256,
       };
@@ -451,7 +484,7 @@ test("Managed repair stops the owned server before activation and restarts it fr
   const directory = mkdtempSync(path.join(os.tmpdir(), "pi-herdr-managed-repair-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const userDataDir = path.join(directory, "user-data");
-  fakeHerdr(path.join(userDataDir, "herdr", "runtimes", "0.8.2", "darwin-arm64"));
+  fakeHerdr(path.join(userDataDir, "herdr", "runtimes", "0.9.5", "darwin-arm64"));
   const catalog = JSON.parse(readFileSync(path.resolve("build/herdr/runtime-catalog.json"), "utf8"));
   const actions = [];
   const manager = new HerdrRuntimeManager({
@@ -463,7 +496,7 @@ test("Managed repair stops the owned server before activation and restarts it fr
       inspect: healthyComponentState,
       async install() {
         actions.push("install");
-        return "0.8.2";
+        return "0.9.5";
       },
       async remove() {},
     },
@@ -478,8 +511,8 @@ test("Managed repair stops the owned server before activation and restarts it fr
     },
     async probe() {
       return {
-        version: "0.8.2",
-        protocol: 20,
+        version: "0.9.5",
+        protocol: 22,
         schemaVersion: 1,
         schemaSha256: catalog.apiSchemaSha256,
       };
@@ -497,7 +530,7 @@ test("shutdown stops Managed immediately and prevents an in-flight probe from st
   const directory = mkdtempSync(path.join(os.tmpdir(), "pi-herdr-managed-shutdown-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const userDataDir = path.join(directory, "user-data");
-  fakeHerdr(path.join(userDataDir, "herdr", "runtimes", "0.8.2", "darwin-arm64"));
+  fakeHerdr(path.join(userDataDir, "herdr", "runtimes", "0.9.5", "darwin-arm64"));
   const catalog = JSON.parse(readFileSync(path.resolve("build/herdr/runtime-catalog.json"), "utf8"));
   let releaseProbe;
   const probeBlocked = new Promise((resolve) => {
@@ -523,8 +556,8 @@ test("shutdown stops Managed immediately and prevents an in-flight probe from st
     async probe() {
       await probeBlocked;
       return {
-        version: "0.8.2",
-        protocol: 20,
+        version: "0.9.5",
+        protocol: 22,
         schemaVersion: 1,
         schemaSha256: catalog.apiSchemaSha256,
       };
@@ -574,14 +607,14 @@ test("an invalid runtime catalog degrades only Herdr instead of bricking applica
   assert.equal(manager.getManagedComponentState().health, "broken");
 });
 
-test("shipped catalog pins official v0.8.2 release assets and digests", () => {
+test("shipped catalog pins official v0.9.5 release assets and digests", () => {
   const catalog = JSON.parse(readFileSync(path.resolve("build/herdr/runtime-catalog.json"), "utf8"));
-  assert.equal(catalog.version, "0.8.2");
-  assert.equal(catalog.protocol, 20);
+  assert.equal(catalog.version, "0.9.5");
+  assert.equal(catalog.protocol, 22);
   assert.equal(catalog.apiSchemaVersion, 1);
   for (const key of ["darwin-arm64", "darwin-x64", "linux-x64", "win32-x64"]) {
     const artifact = catalog.artifacts[key];
-    assert.match(artifact.url, /^https:\/\/github\.com\/herdrdev\/herdr\/releases\/download\/v0\.8\.2\//);
+    assert.match(artifact.url, /^https:\/\/github\.com\/herdrdev\/herdr\/releases\/download\/v0\.9\.5\//);
     assert.match(artifact.sha256, /^[a-f0-9]{64}$/);
   }
 });

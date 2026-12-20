@@ -8,10 +8,10 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 
-const OFFICIAL_MACOS_ARM64_SHA256 = "a5d4f4d504d8b309c91f811050559300faba31258425f53c50852fc96f6ae574";
+const OFFICIAL_MACOS_ARM64_SHA256 = "fb77c2232a05a8035421382c894392f4174e4e38a18e48af3dd0290157c3a7e2";
 const binary = process.env.HERDR_E2E_BINARY;
 if (!binary || !path.isAbsolute(binary) || !existsSync(binary)) {
-  throw new Error("Set HERDR_E2E_BINARY to an absolute Herdr v0.8.2 executable path.");
+  throw new Error("Set HERDR_E2E_BINARY to an absolute Herdr v0.9.5 executable path.");
 }
 
 const tempBase = process.platform === "win32" ? os.tmpdir() : "/tmp";
@@ -143,9 +143,9 @@ async function cleanup() {
 
 try {
   const version = await run(["--version"]);
-  assert.match(version.stdout, /herdr 0\.8\.2\b/);
+  assert.match(version.stdout, /herdr 0\.9\.5\b/);
   const schema = JSON.parse((await run(["api", "schema", "--json"])).stdout);
-  assert.equal(schema.protocol, 20);
+  assert.equal(schema.protocol, 22);
   assert.equal(schema.schema_version, 1);
   const digest = await sha256(binary);
   if (process.platform === "darwin" && process.arch === "arm64") assert.equal(digest, OFFICIAL_MACOS_ARM64_SHA256);
@@ -174,7 +174,7 @@ try {
   const pong = await request("ping", {});
   assert.deepEqual(
     { type: pong.type, version: pong.version, protocol: pong.protocol },
-    { type: "pong", version: "0.8.2", protocol: 20 },
+    { type: "pong", version: "0.9.5", protocol: 22 },
   );
   const initial = await request("session.snapshot", {});
   assert.equal(initial.snapshot.workspaces.length, 0);
@@ -317,7 +317,7 @@ try {
   assert.equal((await request("workspace.close", { workspace_id: created.workspace.workspace_id })).type, "ok");
   const afterClose = await request("session.snapshot", {});
   assert.equal(afterClose.snapshot.workspaces.length, 0);
-  console.log("Herdr v0.8.2 isolated socket + workspace + ANSI terminal control E2E: OK");
+  console.log("Herdr v0.9.5 isolated socket + workspace + ANSI terminal control E2E: OK");
 } finally {
   await cleanup();
 }

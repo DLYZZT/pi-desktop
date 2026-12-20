@@ -248,6 +248,7 @@ test("registerHandlers exposes every contract method exactly once", async () => 
     "herdr.workspace.create",
     "herdr.pane.split",
     "herdr.pane.read",
+    "herdr.agent.prepare",
     "herdr.agent.start",
     "herdr.agent.prompt",
     "herdr.agent.sendKeys",

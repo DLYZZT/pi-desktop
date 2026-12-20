@@ -57,7 +57,7 @@ export function localizedExtensionConfirmCopy(
     message: format(
       t(
         "herdrCloseAgentPaneMessage",
-        "Close the {agentKind} Agent by closing pane {paneId}? Herdr v0.8.2 cannot stop only the Agent; the pane and every process in it will terminate.",
+        "Close the {agentKind} Agent by closing pane {paneId}? Herdr v0.9.5 cannot stop only the Agent; the pane and every process in it will terminate.",
       ),
       { agentKind: localization.agentKind, paneId: localization.paneId },
     ),

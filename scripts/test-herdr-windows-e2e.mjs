@@ -54,7 +54,7 @@ for (const key of Object.keys(env)) {
 env.Path = sparsePath;
 
 async function waitForSessionPersistence(empty) {
-  // Herdr v0.8.2 saves on a five-second debounce. An immediate hard restart can
+  // Herdr v0.9.5 saves on a five-second debounce. An immediate hard restart can
   // restore a workspace that workspace.close already removed from memory.
   const deadline = Date.now() + 20_000;
   console.log(`[herdr-windows-e2e] waiting for ${empty ? "empty" : "populated"} persisted session`);
@@ -134,13 +134,13 @@ try {
   assert.equal(manager.getManagedComponentState().health, "healthy");
   const descriptor = await manager.initialize(settings);
   assert.equal(descriptor.error, undefined, descriptor.error?.code);
-  assert.equal(descriptor.version, "0.8.2");
-  assert.equal(descriptor.protocol, 20);
+  assert.equal(descriptor.version, "0.9.5");
+  assert.equal(descriptor.protocol, 22);
   assert.match(descriptor.endpoint, /^\\\\\.\\pipe\\[A-Za-z]:\\/u);
   const client = new HerdrSocketClient(descriptor.endpoint);
   const ping = await client.request({ method: "ping", params: {} });
   assert.equal(ping.type, "pong");
-  assert.equal(ping.protocol, 20);
+  assert.equal(ping.protocol, 22);
   const initial = await client.request({ method: "session.snapshot", params: {} });
   assert.equal(initial.snapshot.workspaces.length, 0);
   const created = await client.request({

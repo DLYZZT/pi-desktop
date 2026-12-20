@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { getFileName } from "@/lib/file-paths";
 import { call } from "@/lib/api-client";
 import { useHerdrFleet } from "@/hooks/useHerdrFleet";
 import { useHerdrRuntime } from "@/hooks/useHerdrRuntime";
@@ -11,7 +12,13 @@ import {
 import type { HerdrAgentState, HerdrPane } from "@contract/herdr";
 import { countHerdrAgents, herdrPaneMatchesFilter } from "./fleet-selectors";
 import { getFleetPresentation, getFleetTriggerSpacing } from "./fleet-presentation";
-import { herdrErrorLabel, herdrRuntimeStatusLabel, publicHerdrErrorLabel } from "./herdr-ui-copy";
+import {
+  herdrAgentStateColor,
+  herdrAgentStateLabel,
+  herdrErrorLabel,
+  herdrRuntimeStatusLabel,
+  publicHerdrErrorLabel,
+} from "./herdr-ui-copy";
 
 const FILTER_STATES: Array<HerdrAgentState | "all"> = ["all", "working", "blocked", "idle", "done", "unknown"];
 
@@ -22,7 +29,7 @@ export function QuickHerdrFleet({
   rightInset = 0,
 }: {
   isMobile: boolean;
-  onOpenTerminal: (pane: HerdrPane) => void;
+  onOpenTerminal: (pane: HerdrPane, sessionName: string) => void;
   alignRight?: boolean;
   rightInset?: number;
 }) {
@@ -42,14 +49,8 @@ export function QuickHerdrFleet({
   const dialogId = useId();
 
   const stateLabel = useCallback(
-    (state: HerdrAgentState | "all") => {
-      if (state === "all") return t("allStates", "All states");
-      if (state === "working") return t("herdrStateWorking", "Working");
-      if (state === "blocked") return t("herdrStateBlocked", "Blocked");
-      if (state === "idle") return t("herdrStateIdle", "Idle");
-      if (state === "done") return t("herdrStateDone", "Done");
-      return t("herdrStateUnknown", "Unknown");
-    },
+    (state: HerdrAgentState | "all") =>
+      state === "all" ? t("allStates", "All states") : herdrAgentStateLabel(state, t),
     [t],
   );
 
@@ -217,7 +218,11 @@ export function QuickHerdrFleet({
               height: 7,
               flexShrink: 0,
               borderRadius: "50%",
-              background: ready ? statusColor(triggerState) : runtime?.status === "error" ? "#dc2626" : "#6b7280",
+              background: ready
+                ? herdrAgentStateColor(triggerState)
+                : runtime?.status === "error"
+                  ? "#dc2626"
+                  : "#6b7280",
               boxShadow: ready && triggerState === "working" ? "0 0 0 2px rgba(37,99,235,.16)" : "none",
             }}
           />
@@ -368,7 +373,7 @@ export function QuickHerdrFleet({
                                 type="button"
                                 disabled={!interactive}
                                 onClick={() => {
-                                  onOpenTerminal(pane);
+                                  onOpenTerminal(pane, runtime?.sessionName ?? "");
                                   closePopover();
                                 }}
                                 title={
@@ -396,7 +401,7 @@ export function QuickHerdrFleet({
                               >
                                 <span
                                   aria-hidden="true"
-                                  style={{ ...statusDotStyle, background: statusColor(state) }}
+                                  style={{ ...statusDotStyle, background: herdrAgentStateColor(state) }}
                                 />
                                 <span style={{ minWidth: 0 }}>
                                   <span
@@ -412,12 +417,20 @@ export function QuickHerdrFleet({
                                     {pane.agent?.name || pane.title || pane.id || t("shellPane", "Shell pane")}
                                   </span>
                                   <span
-                                    style={{ display: "block", marginTop: 2, color: "var(--text-dim)", fontSize: 9 }}
+                                    style={{
+                                      display: "block",
+                                      marginTop: 2,
+                                      color: "var(--text-dim)",
+                                      fontSize: 11,
+                                      whiteSpace: "nowrap",
+                                      overflow: "hidden",
+                                      textOverflow: "ellipsis",
+                                    }}
                                   >
-                                    {pane.agent?.kind ?? t("shellPane", "Shell pane")}
+                                    {[pane.cwd && getFileName(pane.cwd), pane.id].filter(Boolean).join(" · ")}
                                   </span>
                                 </span>
-                                <span style={{ color: "var(--text-muted)", fontSize: 9 }}>
+                                <span style={{ color: "var(--text-muted)", fontSize: 11 }}>
                                   {pane.agent ? stateLabel(state) : t("shellPane", "Shell pane")}
                                 </span>
                               </button>
@@ -434,14 +447,6 @@ export function QuickHerdrFleet({
         )}
     </>
   );
-}
-
-function statusColor(state?: HerdrAgentState): string {
-  if (state === "working") return "#2563eb";
-  if (state === "blocked") return "#dc2626";
-  if (state === "done") return "#16a34a";
-  if (state === "idle") return "#ca8a04";
-  return "#6b7280";
 }
 
 const buttonStyle: React.CSSProperties = {

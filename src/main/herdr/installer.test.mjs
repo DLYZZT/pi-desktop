@@ -85,7 +85,7 @@ test("bundled Herdr install, repair state, and removal share the Developer Tools
 
   const progress = [];
   const installed = await installer.install((value) => progress.push(value));
-  assert.equal(installed, path.join(directory, "user-data", "herdr", "runtimes", "0.8.2", "linux-x64", "herdr"));
+  assert.equal(installed, path.join(directory, "user-data", "herdr", "runtimes", "0.9.5", "linux-x64", "herdr"));
   assert.deepEqual(
     progress.map(({ phase }) => phase),
     ["verifying", "verifying", "probing", "activating", "ready"],
@@ -127,7 +127,7 @@ test("post-activation probe failure atomically restores the previous runtime", a
   const directory = mkdtempSync(path.join(os.tmpdir(), "pi-herdr-activation-rollback-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const bundle = fixture(directory);
-  const finalRoot = path.join(directory, "user-data", "herdr", "runtimes", "0.8.2", "linux-x64");
+  const finalRoot = path.join(directory, "user-data", "herdr", "runtimes", "0.9.5", "linux-x64");
   mkdirSync(finalRoot, { recursive: true });
   const existing = path.join(finalRoot, "herdr");
   writeFileSync(existing, "existing-runtime");
@@ -153,7 +153,7 @@ test("corrupt bundled content is rejected and cancellation cannot activate a run
   const valid = createInstaller(HerdrInstaller, directory, fixture(path.join(directory, "valid")));
   await assert.rejects(valid.install(undefined, controller.signal), (error) => error.code === "TOOLCHAIN_CANCELLED");
   assert.equal(
-    existsSync(path.join(directory, "user-data", "herdr", "runtimes", "0.8.2", "linux-x64", "herdr")),
+    existsSync(path.join(directory, "user-data", "herdr", "runtimes", "0.9.5", "linux-x64", "herdr")),
     false,
   );
 });
@@ -164,7 +164,7 @@ test("stale operation locks are recovered before bundled activation", async (t) 
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const lockRoot = path.join(directory, "user-data", "herdr", "locks");
   mkdirSync(lockRoot, { recursive: true });
-  writeFileSync(path.join(lockRoot, "install.lock"), JSON.stringify({ pid: 2_147_483_647, version: "0.8.2" }));
+  writeFileSync(path.join(lockRoot, "install.lock"), JSON.stringify({ pid: 2_147_483_647, version: "0.9.5" }));
   const installer = createInstaller(HerdrInstaller, directory, fixture(directory));
   assert.equal(existsSync(await installer.install()), true);
   assert.equal(existsSync(path.join(lockRoot, "install.lock")), false);

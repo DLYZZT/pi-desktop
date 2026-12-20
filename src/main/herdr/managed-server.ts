@@ -96,7 +96,7 @@ async function probeWindowsPipe(endpoint: string): Promise<{ occupied: boolean; 
         };
         finish(
           true,
-          response.id === "pi-desktop:startup" && response.result?.type === "pong" && response.result.protocol === 20,
+          response.id === "pi-desktop:startup" && response.result?.type === "pong" && response.result.protocol === 22,
         );
       } catch {
         finish(true, false);

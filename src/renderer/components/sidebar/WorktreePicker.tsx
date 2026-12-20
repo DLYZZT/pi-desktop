@@ -5,6 +5,11 @@ import { abbreviateHomePath } from "@/lib/display-path";
 import { worktreePathsEqual } from "@shared/worktree-path";
 import { PathLabel, AnimatedDropdown, useDeferredFocus } from "./WorkspaceDropdown";
 
+/** Asks the picker to name a new worktree on behalf of another part of the app. */
+export interface NewWorktreeRequest {
+  onCreated: (path: string) => void;
+}
+
 interface Props {
   selectedCwd: string | null;
   selectedProject: string | null;
@@ -14,6 +19,7 @@ interface Props {
   setSelectedCwd: (cwd: string | null) => void;
   onCreated: (path: string, branch: string) => void;
   onRefresh: () => void;
+  newRequest: NewWorktreeRequest | null;
 }
 
 export function WorktreePicker({
@@ -25,6 +31,7 @@ export function WorktreePicker({
   setSelectedCwd,
   onCreated,
   onRefresh,
+  newRequest,
 }: Props) {
   const { t } = useI18n();
   const deferFocus = useDeferredFocus();
@@ -46,6 +53,11 @@ export function WorktreePicker({
   );
   const wtDropdownRef = useRef<HTMLDivElement>(null);
   const wtNewInputRef = useRef<HTMLInputElement>(null);
+  // Forgotten with the form, so a worktree created later from here is not reported to it.
+  const requestRef = useRef<NewWorktreeRequest | null>(null);
+  useEffect(() => {
+    if (!wtNewOpen) requestRef.current = null;
+  }, [wtNewOpen]);
   const handleCreateWorktree = useCallback(async () => {
     const branch = wtNewBranch.trim();
     if (!branch || wtBusy || !worktreeState) return;
@@ -61,6 +73,7 @@ export function WorktreePicker({
       setWtNewOpen(false);
       setWtNewBranch("");
       setWtDropdownOpen(false);
+      requestRef.current?.onCreated(worktree.path);
       onCreated(worktree.path, branch);
     } catch (e) {
       setWtError(e instanceof Error ? e.message : String(e));
@@ -68,6 +81,15 @@ export function WorktreePicker({
       setWtBusy(false);
     }
   }, [wtNewBranch, wtBusy, worktreeState, onCreated]);
+
+  useEffect(() => {
+    if (!newRequest) return;
+    requestRef.current = newRequest;
+    setWtDropdownOpen(true);
+    setWtNewOpen(true);
+    setWtError(null);
+    deferFocus(() => wtNewInputRef.current?.focus());
+  }, [deferFocus, newRequest]);
 
   const handleRemoveWorktree = useCallback(
     async (path: string, force: boolean) => {

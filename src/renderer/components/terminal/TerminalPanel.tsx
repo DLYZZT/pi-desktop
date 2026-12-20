@@ -6,10 +6,12 @@ import {
   useState,
   useSyncExternalStore,
   type CSSProperties,
+  type ReactNode,
 } from "react";
 import { MAX_TERMINALS } from "@contract/terminal";
 import { worktreePathsEqual } from "@shared/worktree-path";
 import { useI18n } from "@/i18n";
+import type { AgentTabsModel } from "./AgentTabs";
 import { EndTerminalDialog, isRunning, TerminalTabs } from "./TerminalTabs";
 import { preferredTerminal } from "@/lib/terminal-tab-state";
 import { terminalRegistry, type TerminalEntry } from "@/lib/terminal-registry";
@@ -75,10 +77,17 @@ export function TerminalPanel({
   cwd,
   projectRoot,
   visible,
+  agents,
+  onShowShell,
+  children,
 }: {
   cwd: string | null;
   projectRoot: string | null;
   visible: boolean;
+  agents: AgentTabsModel | null;
+  onShowShell: () => void;
+  /** Takes the place of the shell while an Agent tab is selected. */
+  children?: ReactNode;
 }) {
   const { t } = useI18n();
   const entries = useSyncExternalStore(terminalRegistry.subscribe, terminalRegistry.getSnapshot);
@@ -91,16 +100,28 @@ export function TerminalPanel({
     errorCode && (errorCode !== "TERMINAL_LIMIT" || entries.filter(isRunning).length >= MAX_TERMINALS)
       ? errorLabel(errorCode, t)
       : null;
+  const [stoppedWatching, setStoppedWatching] = useState<string | null>(null);
+  useEffect(() => {
+    if (!stoppedWatching) return;
+    const timer = setTimeout(() => setStoppedWatching(null), 3500);
+    return () => clearTimeout(timer);
+  }, [stoppedWatching]);
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const closeFocus = useRef<string | null>(null);
+  const agentMenuRef = useRef<(() => void) | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const mountRef = useRef<HTMLDivElement>(null);
   // Opening the tab may start one shell. Changing projects while it is open must not start more.
   const autoCreateRef = useRef(cwd);
   // Only a user action in this panel moves focus here; switching projects must leave it in the composer.
   const takeFocusRef = useRef<boolean | null>(null);
-  takeFocusRef.current ??= !focusIsElsewhere();
+  const agentShownRef = useRef(false);
+  // On reload the panel may already be visible while the registry is still empty.
+  // Mount the restored screen without claiming the keyboard or starting a shell.
+  takeFocusRef.current ??= !focusIsElsewhere() && (entries.length > 0 || document.activeElement !== document.body);
   const root = projectRoot ?? cwd;
+  const agentShown = Boolean(children);
+  const shellVisible = visible && !agentShown;
 
   const own = entries.filter((entry) => root !== null && worktreePathsEqual(entry.info.projectRoot, root));
   const hiddenCount = entries.length - own.length;
@@ -108,7 +129,7 @@ export function TerminalPanel({
   const showAll = root === null || !!choice?.showAll;
   const listed = showAll ? entries : own;
   const active = connected
-    ? (listed.find((item) => item.info.terminalId === choice?.id) ?? preferredTerminal(listed))
+    ? (listed.find((item) => item.info.terminalId === choice?.id) ?? preferredTerminal(root ? own : listed))
     : null;
   const confirming = listed.find((entry) => entry.info.terminalId === confirmId);
   const activeId = active?.info.terminalId ?? null;
@@ -133,15 +154,17 @@ export function TerminalPanel({
     takeFocusRef.current = true;
     try {
       await terminalRegistry.create(cwd, root);
+      onShowShell();
     } catch (nextError) {
       takeFocusRef.current = false;
       setErrorCode(terminalErrorCode(nextError));
-      if (panelRef.current?.contains(document.activeElement) || document.activeElement === document.body)
+      const focusFree = panelRef.current?.contains(document.activeElement) || document.activeElement === document.body;
+      if (!agentShownRef.current && focusFree)
         panelRef.current?.querySelector<HTMLTextAreaElement>(".xterm textarea")?.focus();
     } finally {
       setCreating(false);
     }
-  }, [cwd, root]);
+  }, [cwd, onShowShell, root]);
 
   useEffect(() => {
     if (!visible) return;
@@ -162,25 +185,33 @@ export function TerminalPanel({
 
   useEffect(() => {
     if (!visible) {
-      autoCreateRef.current = cwd;
-      // Decided when the panel is shown again.
-      takeFocusRef.current = null;
+      // Herdr can be turned off while Settings covers an Agent. Returning must not
+      // implicitly open or focus a local shell that the user never selected.
+      autoCreateRef.current = agentShownRef.current ? null : cwd;
+      takeFocusRef.current = agentShownRef.current ? false : null;
       return;
     }
-    if (autoCreateRef.current !== cwd) autoCreateRef.current = null;
+    // Nor must leaving an Agent tab, so a panel that opened on one starts nothing later.
+    if (agentShown || autoCreateRef.current !== cwd) autoCreateRef.current = null;
     if (!connected || !introduced || !autoCreateRef.current) return;
     autoCreateRef.current = null;
-    if (own.length === 0 && !showAll) void create();
-  }, [connected, create, cwd, introduced, own.length, showAll, visible]);
+    if (own.length === 0 && !showAll && takeFocusRef.current) void create();
+  }, [agentShown, connected, create, cwd, introduced, own.length, showAll, visible]);
+
+  // An Agent that ends must not hand its keyboard focus to the shell that takes its place.
+  useLayoutEffect(() => {
+    if (visible) agentShownRef.current = agentShown;
+    if (agentShown) takeFocusRef.current = false;
+  }, [agentShown, visible]);
 
   useLayoutEffect(() => {
     const container = mountRef.current;
-    if (!visible || !activeId || !container) return;
+    if (!shellVisible || !activeId || !container) return;
     const unmount = terminalRegistry.mount(activeId, container);
     if (takeFocusRef.current) terminalRegistry.focus(activeId);
     takeFocusRef.current = false;
     return unmount;
-  }, [activeId, visible]);
+  }, [activeId, shellVisible]);
 
   // Status can remove a tab before the close RPC resolves. Restore focus after React
   // has mounted the survivor, including when a background tab was removed.
@@ -188,17 +219,22 @@ export function TerminalPanel({
     const id = closeFocus.current;
     if (!id || entries.some((entry) => entry.info.terminalId === id)) return;
     closeFocus.current = null;
-    if (!visible || (!panelRef.current?.contains(document.activeElement) && document.activeElement !== document.body))
+    if (
+      !shellVisible ||
+      (!panelRef.current?.contains(document.activeElement) && document.activeElement !== document.body)
+    )
       return;
     if (activeId) terminalRegistry.focus(activeId);
     else panelRef.current?.querySelector<HTMLButtonElement>("[data-terminal-open]")?.focus();
-  }, [activeId, entries, visible]);
+  }, [activeId, entries, shellVisible]);
 
-  const select = (terminalId: string, includeOthers = showAll, focusShell = true) => {
+  const select = (terminalId: string, focusShell = true) => {
     setErrorCode(null);
-    takeFocusRef.current = focusShell && terminalId !== activeId;
-    terminalRegistry.select(terminalId, root, includeOthers);
-    if (focusShell && terminalId === activeId) terminalRegistry.focus(terminalId);
+    const mounted = terminalId === activeId && !agentShown;
+    takeFocusRef.current = focusShell && !mounted;
+    terminalRegistry.select(terminalId, root, showAll);
+    onShowShell();
+    if (focusShell && mounted) terminalRegistry.focus(terminalId);
   };
 
   const close = (terminalId: string) => {
@@ -220,57 +256,83 @@ export function TerminalPanel({
     setIntroduced(true);
     void create();
   };
-  const ended = active ? endedLabel(active, t) : null;
+  const ended = active && !agentShown ? endedLabel(active, t) : null;
+  const canLaunch = !!agents?.launch.kinds.length;
 
   return (
     <div
       data-terminal-panel=""
       ref={panelRef}
-      style={{ height: "100%", display: "flex", flexDirection: "column", background: "#09101d", color: "#dbe7f3" }}
+      style={{
+        position: "relative",
+        height: "100%",
+        display: "flex",
+        flexDirection: "column",
+        background: "#09101d",
+        color: "#dbe7f3",
+      }}
     >
-      {entries.length > 0 && (
+      {(entries.length > 0 || agents !== null) && (
         <TerminalTabs
           entries={listed}
-          activeId={activeId}
+          agentMenuRef={agentMenuRef}
+          activeId={agentShown ? null : activeId}
           cwd={cwd}
+          agents={
+            agents && {
+              ...agents,
+              onClose: (id) => {
+                setStoppedWatching(agents.tabs.find(({ tab }) => tab.terminalId === id)?.tab.label ?? null);
+                agents.onClose(id);
+              },
+            }
+          }
           otherCount={hiddenCount}
           showAll={showAll}
           creating={creating}
-          onSelect={(terminalId, focusShell) => select(terminalId, showAll, focusShell)}
-          onNew={() => void create()}
+          onSelect={select}
+          onNew={start}
           onClose={(entry) => (isRunning(entry) ? setConfirmId(entry.info.terminalId) : close(entry.info.terminalId))}
           onToggleProjects={() => {
-            const target = showAll ? own : entries;
-            const next = active && target.includes(active) ? active : preferredTerminal(target);
-            if (next) select(next.info.terminalId, !showAll);
-            else if (root) terminalRegistry.showProject(root);
+            takeFocusRef.current = false;
+            if (root) terminalRegistry.setProjectScope(root, !showAll, activeId);
           }}
         />
+      )}
+      {stoppedWatching && visible && agents && (
+        <div role="status" className="terminal-unwatch-toast">
+          {t("terminalStoppedWatching", "Stopped watching {name}. Reopen it from the terminal list.").replace(
+            "{name}",
+            () => stoppedWatching,
+          )}
+        </div>
       )}
       {visible && confirming && (
         <EndTerminalDialog
           entry={confirming}
           onCancel={() => {
             setConfirmId(null);
-            if (activeId) terminalRegistry.focus(activeId);
+            if (activeId && shellVisible) terminalRegistry.focus(activeId);
           }}
           onEnd={() => close(confirming.info.terminalId)}
         />
       )}
-      {active?.stalled && (
+      {!agentShown && active?.stalled && (
         <div role="alert" style={{ ...noticeStyle, color: "#fecaca", background: "#450a0a" }}>
           {t("terminalStalled", "Terminal output stopped updating. Input is paused to prevent unintended commands.")}
         </div>
       )}
 
-      {active?.truncated && (
+      {!agentShown && active?.truncated && (
         <div role="note" style={noticeStyle}>
           {t("terminalTruncated", "Earlier output is no longer available.")}
         </div>
       )}
 
       <div style={{ flex: 1, minHeight: 0, position: "relative" }}>
-        {active ? (
+        {agentShown ? (
+          children
+        ) : active ? (
           <div
             ref={mountRef}
             aria-label={t("terminalViewport", "Terminal")}
@@ -293,14 +355,31 @@ export function TerminalPanel({
                       )}
                     </p>
                   )}
-                  <button
-                    type="button"
-                    data-terminal-open=""
-                    onClick={start}
-                    style={{ ...toolButtonStyle, height: 32, padding: "0 14px" }}
-                  >
-                    {t("terminalOpen", "Open terminal")}
-                  </button>
+                  {canLaunch && (
+                    <p style={{ margin: "0 0 14px" }}>
+                      {t("terminalAgentIntro", "Herdr Agents open read-only. Take control to type.")}
+                    </p>
+                  )}
+                  <div className="terminal-empty-actions">
+                    <button
+                      type="button"
+                      data-terminal-open=""
+                      onClick={start}
+                      style={{ ...toolButtonStyle, height: 32, padding: "0 14px" }}
+                    >
+                      {t("terminalOpen", "Open local terminal")}
+                    </button>
+                    {canLaunch && (
+                      <button
+                        type="button"
+                        aria-haspopup="menu"
+                        onClick={() => agentMenuRef.current?.()}
+                        style={{ ...toolButtonStyle, height: 32, padding: "0 14px" }}
+                      >
+                        {t("terminalStartAgent", "Start an Agent")}
+                      </button>
+                    )}
+                  </div>
                 </>
               )}
             </div>
@@ -311,6 +390,26 @@ export function TerminalPanel({
       {error && (
         <div role="alert" style={{ ...noticeStyle, color: "#fecaca", background: "#450a0a" }}>
           {error}
+        </div>
+      )}
+      {agents?.launch.error && (
+        <div
+          role="alert"
+          style={{
+            ...noticeStyle,
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            color: "#fecaca",
+            background: "#450a0a",
+          }}
+        >
+          <span style={{ flex: 1, minWidth: 0 }}>
+            {t("agentLaunchFailed", "The Agent did not start.")} {agents.launch.error}
+          </span>
+          <button type="button" onClick={agents.launch.onDismissError} style={toolButtonStyle}>
+            {t("close", "Close")}
+          </button>
         </div>
       )}
       {ended && active && (
@@ -325,7 +424,7 @@ export function TerminalPanel({
   );
 }
 
-const toolButtonStyle: CSSProperties = {
+export const toolButtonStyle: CSSProperties = {
   display: "inline-flex",
   alignItems: "center",
   height: 26,

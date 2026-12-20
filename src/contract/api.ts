@@ -69,6 +69,7 @@ import type {
   HerdrTerminalFrame,
   HerdrTerminalStatus,
   HerdrAgentKind,
+  HerdrStartableAgentKind,
   HerdrDiagnostics,
 } from "./herdr";
 
@@ -163,6 +164,11 @@ export interface Api {
   "herdr.pane.read": {
     params: { paneId: string; maxBytes?: number };
     result: { text: string; truncated: boolean };
+  };
+  /** Makes the pane for an Agent started from the app; `herdr.agent.start` then runs it there. */
+  "herdr.agent.prepare": {
+    params: { cwd: string; kind: HerdrStartableAgentKind };
+    result: { paneId: string };
   };
   "herdr.agent.start": {
     params: { paneId: string; kind: HerdrAgentKind };

@@ -7,6 +7,7 @@ import { importTestBundle } from "#test-bundle";
 
 const previousActEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT;
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+globalThis.window = {};
 
 const { TerminalDock, testApi } = await importTestBundle("terminal-dock-windows-snapshot", {
   stdin: {
@@ -35,23 +36,6 @@ const { TerminalDock, testApi } = await importTestBundle("terminal-dock-windows-
             export async function subscribe() { return () => {}; }
           `,
           ],
-          [
-            "@/hooks/useHerdrRuntime",
-            `
-            export function useHerdrRuntime() { return { runtime: {
-              status: "ready", releaseControlOnViewClose: true,
-              capabilities: { readOnly: true, terminalObserve: false, terminalControl: false }
-            } }; }
-          `,
-          ],
-          [
-            "@/hooks/useHerdrFleet",
-            `
-            const fleet = { stale: false, panes: [{ id: "pane-a", alive: true }] };
-            const refresh = async () => {};
-            export function useHerdrFleet() { return { fleet, refresh }; }
-          `,
-          ],
           ["@/i18n", "const t = (_key, fallback) => fallback; export function useI18n() { return { t }; }"],
           ["@/lib/clipboard", "export async function copyText() {}"],
           ["@xterm/xterm", "export class Terminal {}"],
@@ -71,6 +55,7 @@ const { TerminalDock, testApi } = await importTestBundle("terminal-dock-windows-
 });
 
 after(() => {
+  delete globalThis.window;
   if (previousActEnvironment === undefined) delete globalThis.IS_REACT_ACT_ENVIRONMENT;
   else globalThis.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment;
 });
@@ -80,11 +65,18 @@ test("Windows terminal displays pane text without opening an unsupported termina
   await act(async () => {
     renderer = create(
       createElement(TerminalDock, {
+        paneId: "pane-a",
+        label: "Agent",
         pane: { id: "pane-a", title: "Agent", alive: true },
+        runtime: {
+          status: "ready",
+          releaseControlOnViewClose: true,
+          capabilities: { readOnly: true, terminalObserve: false, terminalControl: false },
+        },
+        refreshFleet: async () => undefined,
         visible: true,
         expanded: false,
         onToggleExpanded() {},
-        onPaneUnavailable() {},
       }),
     );
   });
@@ -99,5 +91,34 @@ test("Windows terminal displays pane text without opening an unsupported termina
     renderer.root.findAllByType("button").some((button) => button.children.join("") === "Take control"),
     false,
   );
+  await act(async () => renderer.unmount());
+});
+
+test("an offline pane has no enabled control action and leads to settings instead of opening a stream", async () => {
+  const before = testApi.getCalls().length;
+  let settings = 0,
+    renderer;
+  await act(async () => {
+    renderer = create(
+      createElement(TerminalDock, {
+        paneId: "w1:p1",
+        gridKey: "grok",
+        label: "grok",
+        pane: null,
+        visible: true,
+        expanded: false,
+        runtime: { status: "reconnecting", capabilities: { terminalControl: true, terminalObserve: true } },
+        onHerdrSettings: () => settings++,
+        refreshFleet: async () => undefined,
+        onToggleExpanded() {},
+      }),
+    );
+  });
+  assert.equal(renderer.root.findByProps({ "data-testid": "herdr-take-control" }).props.disabled, true);
+  assert.equal(renderer.root.findAllByType("dialog").length, 0);
+  const button = renderer.root.findAllByType("button").find((n) => n.children.join("") === "Connection settings");
+  await act(async () => button.props.onClick());
+  assert.equal(settings, 1);
+  assert.equal(testApi.getCalls().length, before);
   await act(async () => renderer.unmount());
 });

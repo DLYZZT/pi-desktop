@@ -72,6 +72,11 @@ export function createDevRuntime(projectRoot = root) {
   return { children, run, shutdown };
 }
 
+/** Children run in their own process groups, so nothing else stops them. Closing the terminal sends SIGHUP. */
+export function stopOnSignals(runtime) {
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(signal, () => runtime.shutdown(0));
+}
+
 async function waitForSuccessfulBuild(child) {
   const result = await new Promise((resolve) => {
     child.once("error", (error) => resolve({ error }));
@@ -84,8 +89,7 @@ async function waitForSuccessfulBuild(child) {
 
 export async function runDev(projectRoot = root) {
   const runtime = createDevRuntime(projectRoot);
-  process.once("SIGINT", () => runtime.shutdown(0));
-  process.once("SIGTERM", () => runtime.shutdown(0));
+  stopOnSignals(runtime);
 
   console.log("[dev] building main/preload/host…");
   const initialBuild = runtime.run("initial build", process.execPath, ["scripts/build-main.mjs"], { fatal: false });

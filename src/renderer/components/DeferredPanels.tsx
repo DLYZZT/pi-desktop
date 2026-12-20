@@ -30,11 +30,8 @@ export function scheduleSettingsConfigPreload(): () => void {
 }
 
 const LazySettingsConfig = lazy(preloadSettingsConfig);
-const LazyTerminalDock = lazy(() =>
-  import("./herdr/TerminalDock").then((module) => ({ default: module.TerminalDock })),
-);
-const LazyTerminalPanel = lazy(() =>
-  import("./terminal/TerminalPanel").then((module) => ({ default: module.TerminalPanel })),
+const LazyTerminalWorkspace = lazy(() =>
+  import("./terminal/TerminalWorkspace").then((module) => ({ default: module.TerminalWorkspace })),
 );
 
 function PanelLoading() {
@@ -197,18 +194,10 @@ export function SettingsConfig(props: Omit<ComponentProps<typeof LazySettingsCon
   );
 }
 
-export function TerminalDock(props: ComponentProps<typeof LazyTerminalDock>) {
+export function TerminalWorkspace(props: ComponentProps<typeof LazyTerminalWorkspace>) {
   return (
     <Suspense fallback={<PanelLoading />}>
-      <LazyTerminalDock {...props} />
-    </Suspense>
-  );
-}
-
-export function TerminalPanel(props: ComponentProps<typeof LazyTerminalPanel>) {
-  return (
-    <Suspense fallback={<PanelLoading />}>
-      <LazyTerminalPanel {...props} />
+      <LazyTerminalWorkspace {...props} />
     </Suspense>
   );
 }

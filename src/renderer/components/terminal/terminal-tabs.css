@@ -1,5 +1,8 @@
 .terminal-toolbar {
   container-type: inline-size;
+  /* Keeps the "+" menu above the terminal. */
+  position: relative;
+  z-index: 2;
   display: flex;
   align-items: center;
   min-height: 38px;
@@ -83,8 +86,8 @@
   color: white;
 }
 .terminal-chip .terminal-close {
-  width: 20px;
-  height: 20px;
+  width: 26px;
+  height: 26px;
   margin: 0 3px;
   flex: none;
   font-size: 14px;
@@ -104,6 +107,50 @@
 .terminal-toolbar button:disabled {
   opacity: 0.45;
   cursor: default;
+}
+.terminal-new {
+  flex: none;
+}
+.terminal-new-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 6px;
+  width: min(284px, calc(100% - 12px));
+  max-height: min(480px, calc(100dvh - 144px));
+  overflow-y: auto;
+  padding: 5px;
+  background: #16223a;
+  border: 1px solid #334a6b;
+  border-radius: 9px;
+  box-shadow: 0 10px 28px rgb(0 0 0 / 45%);
+  font-size: 12px;
+}
+.terminal-toolbar .terminal-new-menu button {
+  justify-content: flex-start;
+  width: 100%;
+  padding: 0 9px;
+}
+.terminal-toolbar .terminal-new-menu button:is(:hover, :focus-visible):not(:disabled) {
+  background: #263955;
+  color: white;
+}
+.terminal-new-group {
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px solid #2b3d59;
+}
+.terminal-new-heading,
+.terminal-new-menu p {
+  margin: 0;
+  padding: 4px 9px;
+  color: #9fb2ca;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.terminal-new-heading {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .terminal-picker {
   position: relative;
@@ -186,4 +233,89 @@
 }
 .terminal-confirm .terminal-end:hover {
   background: #941b24;
+}
+.terminal-divider {
+  flex: none;
+  align-self: center;
+  width: 1px;
+  height: 18px;
+  margin: 0 3px;
+  background: #334155;
+}
+.terminal-agent-icon {
+  flex: none;
+}
+.terminal-agent-state {
+  flex: none;
+  font-size: 11px;
+  color: #9fb2ca;
+}
+.terminal-agent-state[data-blocked="true"] {
+  color: #fca5a5;
+}
+.terminal-chip .terminal-unwatch {
+  width: 26px;
+  height: 26px;
+  margin: 0 3px;
+  flex: none;
+  color: #9fb2ca;
+}
+.terminal-unwatch:hover {
+  color: white;
+  background: #334766;
+}
+.terminal-nav {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex: 1;
+}
+.terminal-nav .terminal-scroll {
+  width: 24px;
+  flex: none;
+  font-size: 18px;
+  color: #bfd4ef;
+}
+.terminal-nav .terminal-scroll:hover:not(:disabled) {
+  background: #263955;
+}
+.terminal-empty-actions {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.terminal-empty-actions button:hover {
+  border-color: #87baff !important;
+  color: white !important;
+}
+.terminal-confirm-target {
+  display: block;
+  margin-bottom: 10px;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font: 12px/1.5 var(--font-mono);
+}
+.terminal-confirm .terminal-confirm-control {
+  background: var(--accent);
+  color: var(--accent-contrast);
+  border-color: transparent;
+}
+.terminal-confirm .terminal-confirm-control:hover {
+  background: var(--accent-hover);
+}
+.terminal-unwatch-toast {
+  position: absolute;
+  bottom: 38px;
+  right: 12px;
+  max-width: calc(100% - 24px);
+  z-index: 1;
+  padding: 7px 10px;
+  font-size: 12px;
+  background: #172235;
+  color: #dae6ff;
+  border-radius: 6px;
+  border: 1px solid #445774;
+  overflow-wrap: anywhere;
+  pointer-events: none;
 }

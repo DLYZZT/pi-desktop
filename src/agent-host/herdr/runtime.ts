@@ -7,7 +7,11 @@ export function initializeHerdrBridge(
   server: RpcServer,
   options: { assertAllowedPath?: (target: string) => Promise<void> } = {},
 ): HerdrBridge {
-  if (!bridge) bridge = new HerdrBridge(server, options);
+  bridge ??= new HerdrBridge(server, {
+    ...options,
+    // Main decides whether to notify: it knows the setting and the window, and outlives the Renderer.
+    onAttention: (attention) => process.parentPort?.postMessage({ type: "herdr-agent-attention", attention }),
+  });
   return bridge;
 }
 

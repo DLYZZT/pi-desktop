@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -49,11 +49,11 @@ async function listen(t, onRequest) {
   return { endpoint, server };
 }
 
-test("socket client correlates protocol 20 requests and maps blocked Agent errors", async (t) => {
+test("socket client correlates protocol 22 requests and maps blocked Agent errors", async (t) => {
   const { HerdrSocketClient } = await loadSocketClient();
   const { endpoint } = await listen(t, (socket, request) => {
     if (request.method === "ping") {
-      socket.end(`${JSON.stringify({ id: request.id, result: { type: "pong", version: "0.8.2", protocol: 20 } })}\n`);
+      socket.end(`${JSON.stringify({ id: request.id, result: { type: "pong", version: "0.9.5", protocol: 22 } })}\n`);
     } else {
       socket.end(
         `${JSON.stringify({ id: request.id, error: { code: "agent_blocked", message: "approval required" } })}\n`,
@@ -64,8 +64,8 @@ test("socket client correlates protocol 20 requests and maps blocked Agent error
   await client.assertSafeEndpoint();
   assert.deepEqual(await client.request({ method: "ping", params: {} }), {
     type: "pong",
-    version: "0.8.2",
-    protocol: 20,
+    version: "0.9.5",
+    protocol: 22,
   });
   await assert.rejects(
     client.request({ method: "agent.prompt", params: { target: "w1:p1", text: "hello" } }),
@@ -203,7 +203,7 @@ test("event subscription accepts the start response then forwards event envelope
   const { HerdrSocketClient } = await loadSocketClient();
   const { endpoint } = await listen(t, (socket, request) => {
     socket.write(`${JSON.stringify({ id: request.id, result: { type: "subscription_started" } })}\n`);
-    socket.write(`${JSON.stringify({ type: "event", event: { type: "pane.updated", pane_id: "w1:p1" } })}\n`);
+    socket.write(`${JSON.stringify({ event: "pane_updated", data: { type: "pane_updated", pane_id: "w1:p1" } })}\n`);
   });
   const client = new HerdrSocketClient(endpoint);
   const event = await new Promise((resolve, reject) => {
@@ -221,7 +221,7 @@ test("event subscription accepts the start response then forwards event envelope
       },
     );
   });
-  assert.deepEqual(event, { type: "event", event: { type: "pane.updated", pane_id: "w1:p1" } });
+  assert.deepEqual(event, { event: "pane_updated", data: { type: "pane_updated", pane_id: "w1:p1" } });
 });
 
 test("event subscription rejects an invalid handshake and ignores non-allowlisted events", async (t) => {
@@ -246,8 +246,8 @@ test("event subscription rejects an invalid handshake and ignores non-allowliste
 
   const valid = await listen(t, (socket, request) => {
     socket.write(`${JSON.stringify({ id: request.id, result: { type: "subscription_started" } })}\n`);
-    socket.write(`${JSON.stringify({ type: "event", event: { type: "unknown.event" } })}\n`);
-    socket.write(`${JSON.stringify({ type: "event", event: { type: "pane.updated", pane_id: "w1:p1" } })}\n`);
+    socket.write(`${JSON.stringify({ event: "unknown_event", data: {} })}\n`);
+    socket.write(`${JSON.stringify({ event: "pane_updated", data: { type: "pane_updated", pane_id: "w1:p1" } })}\n`);
   });
   const received = [];
   await new Promise((resolve, reject) => {
@@ -266,5 +266,126 @@ test("event subscription rejects an invalid handshake and ignores non-allowliste
       },
     );
   });
-  assert.deepEqual(received, [{ type: "event", event: { type: "pane.updated", pane_id: "w1:p1" } }]);
+  assert.deepEqual(received, [{ event: "pane_updated", data: { type: "pane_updated", pane_id: "w1:p1" } }]);
+});
+
+test("a subscription Herdr dropped for falling behind is replaced and asks for one resync", async (t) => {
+  const { HerdrSocketClient } = await loadSocketClient();
+  let subscriptions = 0;
+  const { endpoint } = await listen(t, (socket, request) => {
+    subscriptions += 1;
+    socket.write(`${JSON.stringify({ id: request.id, result: { type: "subscription_started" } })}\n`);
+    if (subscriptions === 1) {
+      socket.end(`${JSON.stringify({ id: request.id, error: { code: "events_lost", message: "fell behind" } })}\n`);
+    }
+  });
+  let ready = 0;
+  const events = [];
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("resync timeout")), 3_000);
+    const stop = new HerdrSocketClient(endpoint).subscribe(
+      ["pane.updated"],
+      (event) => {
+        events.push(event);
+        clearTimeout(timer);
+        stop();
+        resolve();
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error ?? new Error("event stream closed"));
+      },
+      () => (ready += 1),
+    );
+  });
+  assert.equal(subscriptions, 2);
+  assert.equal(ready, 1);
+  assert.deepEqual(events, [{ event: "resync", data: {} }]);
+});
+
+test("stopping a dropped subscription before it is replaced opens no new connection", async (t) => {
+  const { HerdrSocketClient } = await loadSocketClient();
+  let subscriptions = 0;
+  const { endpoint } = await listen(t, (socket, request) => {
+    subscriptions += 1;
+    socket.write(`${JSON.stringify({ id: request.id, result: { type: "subscription_started" } })}\n`);
+    socket.end(`${JSON.stringify({ id: request.id, error: { code: "events_lost", message: "fell behind" } })}\n`);
+  });
+  const calls = [];
+  let stop;
+  await new Promise((resolve) => {
+    stop = new HerdrSocketClient(endpoint).subscribe(
+      ["pane.updated"],
+      () => calls.push("event"),
+      () => calls.push("close"),
+      resolve,
+    );
+  });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  stop();
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assert.equal(subscriptions, 1);
+  assert.deepEqual(calls, []);
+});
+
+test("a server that is shutting down is a lost connection, so the bridge reconnects", async (t) => {
+  const { HerdrSocketClient } = await loadSocketClient();
+  const { endpoint } = await listen(t, (socket, request) => {
+    socket.end(
+      `${JSON.stringify({ id: request.id, error: { code: "server_unavailable", message: "server is shutting down" } })}\n`,
+    );
+  });
+  await assert.rejects(
+    new HerdrSocketClient(endpoint).request({ method: "session.snapshot", params: {} }),
+    (error) => error.code === "HERDR_ENDPOINT_UNAVAILABLE" && error.retryable,
+  );
+});
+
+test("closing a workspace with open worktree workspaces explains why Herdr refused", async (t) => {
+  const { HerdrSocketClient } = await loadSocketClient();
+  const { endpoint } = await listen(t, (socket, request) => {
+    socket.end(
+      `${JSON.stringify({ id: request.id, error: { code: "workspace_group_close_required", message: "use --group" } })}\n`,
+    );
+  });
+  await assert.rejects(
+    new HerdrSocketClient(endpoint).request({ method: "workspace.close", params: { workspace_id: "w1" } }),
+    (error) => error.code === "HERDR_WORKSPACE_GROUP_OPEN" && error.message.includes("linked worktree workspaces"),
+  );
+});
+
+test("recorded Herdr events are delivered by subscription name, including pane-scoped ones", async (t) => {
+  const { HerdrSocketClient } = await loadSocketClient();
+  const recorded = readFileSync(path.join(import.meta.dirname, "fixtures", "events-v22.ndjson"), "utf8")
+    .trim()
+    .split("\n");
+  let params;
+  const { endpoint } = await listen(t, (socket, request) => {
+    params = request.params;
+    socket.write(`${JSON.stringify({ id: request.id, result: { type: "subscription_started" } })}\n`);
+    socket.write(`${recorded.join("\n")}\n`);
+  });
+  const received = [];
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("recorded event timeout")), 1_000);
+    const stop = new HerdrSocketClient(endpoint).subscribe(
+      ["tab.created", "pane.agent_detected", { type: "pane.agent_status_changed", pane_id: "w1:p1" }],
+      (event) => {
+        received.push(event.event);
+        if (received.length < 3) return;
+        clearTimeout(timer);
+        stop();
+        resolve();
+      },
+      (error) => reject(error ?? new Error("event stream closed")),
+    );
+  });
+  assert.deepEqual(params, {
+    subscriptions: [
+      { type: "tab.created" },
+      { type: "pane.agent_detected" },
+      { type: "pane.agent_status_changed", pane_id: "w1:p1" },
+    ],
+  });
+  assert.deepEqual(received, ["tab_created", "pane_agent_detected", "pane.agent_status_changed"]);
 });

@@ -645,8 +645,8 @@ test("routes Herdr install, repair, and removal through the shared managed-compo
       return {
         componentId: "herdr",
         installed,
-        ...(installed ? { activeVersion: "0.8.2" } : {}),
-        availableVersion: "0.8.2",
+        ...(installed ? { activeVersion: "0.9.5" } : {}),
+        availableVersion: "0.9.5",
         platformArch: "darwin-arm64",
         downloadBytes: 0,
         sourceName: "Bundled with Pi Desktop",

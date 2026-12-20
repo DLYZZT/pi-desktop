@@ -41,3 +41,9 @@ test("only the most recently used projects are kept", () => {
   assert.equal(stored["/p0"], undefined, "the oldest project is dropped");
   assert.ok(stored[`/p${MAX_REMEMBERED_PROJECTS}`]);
 });
+
+test("a project that had the former Herdr tool selected returns to the terminal panel", () => {
+  const storage = memoryStorage();
+  writeProjectPanelTabs(storage, "/p", [], "herdr-terminal", 1);
+  assert.equal(readProjectPanelTabs(storage)["/p"].activeTabId, "terminal");
+});

@@ -195,6 +195,8 @@ export function registerHandlers(server: RpcServer): () => Promise<void> {
 
     "herdr.pane.read": guard(herdrHandlers.paneRead),
 
+    "herdr.agent.prepare": guard(herdrHandlers.agentPrepare),
+
     "herdr.agent.start": guard(herdrHandlers.agentStart),
 
     "herdr.agent.prompt": guard(herdrHandlers.agentPrompt),

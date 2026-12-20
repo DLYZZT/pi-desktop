@@ -15,7 +15,7 @@ import { ProjectSessionGroup } from "./sidebar/ProjectSessionGroup";
 import { buildSessionTree, PinIcon, SessionTreeItem } from "./sidebar/SessionTree";
 import { PiAgentTitle } from "./sidebar/PiAgentTitle";
 import { ProjectPicker } from "./sidebar/ProjectPicker";
-import { WorktreePicker } from "./sidebar/WorktreePicker";
+import { WorktreePicker, type NewWorktreeRequest } from "./sidebar/WorktreePicker";
 import { useSidebarWorkspace, getRecentProjects } from "@/hooks/useSidebarWorkspace";
 
 interface Props {
@@ -26,6 +26,7 @@ interface Props {
   onInitialRestoreDone?: () => void;
   sessionList: SessionListStore;
   worktreesRefreshKey?: number;
+  newWorktreeRequest: NewWorktreeRequest | null;
   onSessionDeleted?: (sessionId: string) => void;
   selectedCwd?: string | null;
   onCwdChange?: (cwd: string | null, projectRoot?: string | null) => void;
@@ -88,6 +89,7 @@ export function SessionSidebar({
   onInitialRestoreDone,
   sessionList,
   worktreesRefreshKey,
+  newWorktreeRequest,
   onSessionDeleted,
   selectedCwd: selectedCwdProp,
   onCwdChange,
@@ -543,6 +545,7 @@ export function SessionSidebar({
           setSelectedCwd={setSelectedCwd}
           onCreated={registerCreatedWorktree}
           onRefresh={refreshWorktrees}
+          newRequest={newWorktreeRequest}
         />
       </div>
 

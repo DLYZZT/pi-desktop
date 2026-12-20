@@ -1,0 +1,7 @@
+{"data":{"tab":{"agent_status":"unknown","focused":false,"label":"2","number":2,"pane_count":1,"tab_id":"w1:t2","workspace_id":"w1"},"type":"tab_created"},"event":"tab_created"}
+{"data":{"pane":{"agent_status":"unknown","cwd":"/tmp/protocol-v22","focused":false,"foreground_cwd":"/tmp/protocol-v22","pane_id":"w1:p2","revision":0,"scroll":{"max_offset_from_bottom":0,"offset_from_bottom":0,"viewport_rows":40},"tab_id":"w1:t2","terminal_id":"term_fixture","workspace_id":"w1"},"type":"pane_created"},"event":"pane_created"}
+{"data":{"layout":{"area":{"height":40,"width":120,"x":0,"y":0},"focused_pane_id":"w1:p2","panes":[{"focused":true,"pane_id":"w1:p2","rect":{"height":40,"width":120,"x":0,"y":0}}],"splits":[],"tab_id":"w1:t2","workspace_id":"w1","zoomed":false},"type":"layout_updated"},"event":"layout_updated"}
+{"data":{"label":"r","tab_id":"w1:t2","type":"tab_renamed","workspace_id":"w1"},"event":"tab_renamed"}
+{"data":{"agent":"claude","pane_id":"w1:p1","type":"pane_agent_detected","workspace_id":"w1"},"event":"pane_agent_detected"}
+{"data":{"type":"workspace_updated","workspace":{"active_tab_id":"w1:t1","agent_status":"idle","focused":true,"label":"repo","number":1,"pane_count":2,"tab_count":2,"workspace_id":"w1","worktree":{"checkout_path":"/tmp/protocol-v22","is_linked_worktree":false,"repo_key":"/tmp/protocol-v22/.git","repo_name":"repo","repo_root":"/tmp/protocol-v22"}}},"event":"workspace_updated"}
+{"data":{"agent":"claude","agent_status":"working","pane_id":"w1:p1","workspace_id":"w1"},"event":"pane.agent_status_changed"}

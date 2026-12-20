@@ -14,3 +14,4 @@ build/toolchains/.core-cache/
 build/toolchains/core/
 build/herdr/bin/
 native/**/target/
+tsup.config.bundled_*.mjs

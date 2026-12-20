@@ -9,6 +9,7 @@ import {
   type HerdrRuntimeSnapshot,
   type HerdrSettings as HerdrSettingsValue,
 } from "@contract/herdr";
+import { HerdrNotificationSettings } from "./HerdrNotificationSettings";
 import { herdrErrorLabel, herdrRuntimeStatusLabel, publicHerdrErrorLabel } from "./herdr-ui-copy";
 
 export function HerdrSettings() {
@@ -228,6 +229,8 @@ export function HerdrSettings() {
             />
           </label>
         </section>
+
+        <HerdrNotificationSettings />
 
         <section style={cardStyle} aria-live="polite">
           <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center" }}>

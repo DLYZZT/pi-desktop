@@ -17,8 +17,8 @@ export interface HerdrRuntimeArtifact {
 
 export interface HerdrRuntimeCatalog {
   schemaVersion: 1;
-  version: "0.8.2";
-  protocol: 20;
+  version: "0.9.5";
+  protocol: 22;
   apiSchemaVersion: 1;
   apiSchemaSha256: string;
   license: "Apache-2.0";
@@ -61,8 +61,8 @@ export function parseHerdrRuntimeCatalog(value: unknown): HerdrRuntimeCatalog {
       "fixturesOnly",
     ]) ||
     catalog.schemaVersion !== 1 ||
-    catalog.version !== "0.8.2" ||
-    catalog.protocol !== 20 ||
+    catalog.version !== "0.9.5" ||
+    catalog.protocol !== 22 ||
     catalog.apiSchemaVersion !== 1 ||
     catalog.license !== "Apache-2.0" ||
     typeof catalog.apiSchemaSha256 !== "string" ||
@@ -79,7 +79,7 @@ export function parseHerdrRuntimeCatalog(value: unknown): HerdrRuntimeCatalog {
     const raw = artifacts[key];
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error(`Herdr artifact ${key} is invalid`);
     const artifact = raw as Record<string, unknown>;
-    const expectedUrl = `https://github.com/herdrdev/herdr/releases/download/v0.8.2/${assetName}`;
+    const expectedUrl = `https://github.com/herdrdev/herdr/releases/download/v0.9.5/${assetName}`;
     if (
       !exactKeys(
         artifact,

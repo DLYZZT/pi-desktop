@@ -56,3 +56,13 @@ test("declining takeover restores observe and non-busy failures never request ta
   assert.equal(failed, "failed");
   assert.equal(takeoverAsked, false);
 });
+
+test("closing an asynchronous confirmation never opens control", async () => {
+  const decision = await runTerminalControlFlow({
+    confirmInitial: async () => false,
+    confirmTakeover: assert.fail,
+    openControl: assert.fail,
+    restoreObserve: assert.fail,
+  });
+  assert.equal(decision, "cancelled");
+});

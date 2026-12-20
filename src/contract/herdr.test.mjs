@@ -18,10 +18,10 @@ import {
   normalizeHerdrSettings,
 } from "./herdr.ts";
 
-test("Herdr contract is pinned to v0.8.2 protocol 20/schema 1 and all 22 recognized agents", () => {
-  assert.equal(HERDR_PROTOCOL_VERSION, 20);
+test("Herdr contract is pinned to v0.9.5 protocol 22/schema 1 and all 24 recognized agents", () => {
+  assert.equal(HERDR_PROTOCOL_VERSION, 22);
   assert.equal(HERDR_SCHEMA_VERSION, 1);
-  assert.equal(HERDR_AGENT_KINDS.length, 22);
+  assert.equal(HERDR_AGENT_KINDS.length, 24);
   for (const kind of [
     "pi",
     "claude",
@@ -57,7 +57,7 @@ test("Herdr contract is pinned to v0.8.2 protocol 20/schema 1 and all 22 recogni
   assert.equal(HERDR_AGENT_PROMPT_MAX_BYTES, 256 * 1024);
   assert.equal(HERDR_AGENT_WAIT_MAX_MS, 120_000);
   assert.equal(HERDR_PANE_READ_MAX_BYTES, 64 * 1024);
-  assert.equal(HERDR_AGENT_ALIAS_PATTERN, "^[a-z][a-z0-9_-]{0,63}$");
+  assert.equal(HERDR_AGENT_ALIAS_PATTERN, "^[a-z][a-z0-9_-]{0,31}$");
   for (const alias of ["x", "cu-fake-pi", "agent_1"]) assert.equal(isHerdrAgentAlias(alias), true);
   for (const alias of ["", "CU Fake Pi", "Upper", "-agent", "a".repeat(65)]) {
     assert.equal(isHerdrAgentAlias(alias), false);

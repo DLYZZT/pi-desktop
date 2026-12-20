@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Terminal } from "@xterm/xterm";
-import type { FitAddon } from "@xterm/addon-fit";
+import { createTerminalViewport, observationGrid, rememberControlGrid, panObservation } from "./terminal-viewport";
+import { useControlConfirmation } from "./ControlConfirmation";
+import { getFileName } from "@/lib/file-paths";
 import "@xterm/xterm/css/xterm.css";
 import { call, subscribe } from "@/lib/api-client";
 import { copyText } from "@/lib/clipboard";
@@ -8,37 +10,64 @@ import { createXterm } from "@/lib/xterm-setup";
 import { useI18n } from "@/i18n";
 import { runTerminalControlFlow } from "./terminal-control-flow";
 import { getTerminalViewState, terminalCloseOwnershipState, terminalFrameDisposition } from "./terminal-view-state";
-import { herdrErrorLabel } from "./herdr-ui-copy";
-import { useHerdrFleet } from "@/hooks/useHerdrFleet";
-import { useHerdrRuntime } from "@/hooks/useHerdrRuntime";
-import type { HerdrPane, HerdrTerminalState, HerdrTerminalStatus } from "@contract/herdr";
+import { herdrErrorLabel, herdrRuntimeStatusLabel } from "./herdr-ui-copy";
+import type { HerdrPane, HerdrRuntimeSnapshot, HerdrTerminalState, HerdrTerminalStatus } from "@contract/herdr";
 
 const TERMINAL_RESIZE_DEBOUNCE_MS = 180;
 const COPY_BUFFER_LINES = 240;
 type TerminalFrameEvent = { terminalId: string; seq: number; full: boolean; bytes: Uint8Array };
 
 interface TerminalDockProps {
+  paneId: string;
+  gridKey: string;
+  label: string;
+  /** The pane in the current snapshot; null while Herdr is disconnected. Nothing is opened without it. */
   pane: HerdrPane | null;
+  runtime: HerdrRuntimeSnapshot | null;
+  refreshFleet: () => Promise<unknown>;
   visible: boolean;
   expanded: boolean;
   onToggleExpanded: () => void;
-  onPaneUnavailable: () => void;
+  onHerdrSettings: () => void;
 }
 
-export function TerminalDock({ pane, visible, expanded, onToggleExpanded, onPaneUnavailable }: TerminalDockProps) {
+/** One Herdr terminal, read-only until the user takes control. Mount a new one for each terminal. */
+export function TerminalDock({
+  paneId,
+  gridKey,
+  label,
+  pane,
+  runtime,
+  refreshFleet,
+  visible,
+  expanded,
+  onToggleExpanded,
+  onHerdrSettings,
+}: TerminalDockProps) {
   const { t } = useI18n();
-  const { runtime } = useHerdrRuntime();
-  const runtimeReady = runtime?.status === "ready";
-  const snapshotMode = Boolean(runtimeReady && runtime?.capabilities.readOnly && !runtime.capabilities.terminalObserve);
-  const { fleet, refresh: refreshFleet } = useHerdrFleet(runtimeReady && Boolean(pane));
+  const connectable = runtime?.status === "ready" && pane?.alive === true && pane.id === paneId;
+  const canControl = connectable && runtime.capabilities.terminalControl && runtime.capabilities.terminalObserve;
+  const connectionRef = useRef({ connectable, canControl });
+  connectionRef.current = { connectable, canControl };
+  const { confirm, dialog } = useControlConfirmation(visible && canControl, label, pane);
+  const source = observationGrid(gridKey, pane?.terminalGrid);
+  const sourceRef = useRef(source);
+  sourceRef.current = source;
+  const [scale, setScale] = useState(1);
+  const [original, setOriginal] = useState(false);
+  const snapshotMode = Boolean(
+    runtime?.status === "ready" && runtime.capabilities.readOnly && !runtime.capabilities.terminalObserve,
+  );
   const mountRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
-  const fitRef = useRef<FitAddon | null>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const displayRef = useRef<ReturnType<typeof createTerminalViewport> | null>(null);
   const terminalIdRef = useRef<string | null>(null);
   const modeRef = useRef<"observe" | "control">("observe");
   const releaseControlOnViewCloseRef = useRef(runtime?.releaseControlOnViewClose ?? true);
   const visibleRef = useRef(visible);
-  const paneIdRef = useRef<string | undefined>(pane?.id);
+  const paneIdRef = useRef(paneId);
   const openGenerationRef = useRef(0);
   const mountedRef = useRef(true);
   const resizeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -70,7 +99,6 @@ export function TerminalDock({ pane, visible, expanded, onToggleExpanded, onPane
   const [copied, setCopied] = useState(false);
   const [snapshotText, setSnapshotText] = useState("");
   const [snapshotRefreshToken, setSnapshotRefreshToken] = useState(0);
-  const paneId = pane?.id;
   visibleRef.current = visible;
   paneIdRef.current = paneId;
   releaseControlOnViewCloseRef.current = runtime?.releaseControlOnViewClose ?? true;
@@ -78,6 +106,17 @@ export function TerminalDock({ pane, visible, expanded, onToggleExpanded, onPane
   const setFollowingState = useCallback((next: boolean) => {
     followingRef.current = next;
     setFollowing(next);
+  }, []);
+
+  // While this terminal takes input, menu shortcuts such as Ctrl+W must reach it on Windows and Linux.
+  const reportFocus = useCallback(() => {
+    const textarea = terminalRef.current?.textarea;
+    window.piBridge?.setTerminalFocused?.(
+      modeRef.current === "control" &&
+        terminalIdRef.current !== null &&
+        textarea !== undefined &&
+        document.activeElement === textarea,
+    );
   }, []);
 
   const closeTerminalById = useCallback(async (terminalId: string, release: boolean) => {
@@ -106,18 +145,27 @@ export function TerminalDock({ pane, visible, expanded, onToggleExpanded, onPane
         terminalRef.current.options.cursorBlink = false;
         terminalRef.current.options.cursorInactiveStyle = "none";
       }
+      reportFocus();
       if (terminalId) await closeTerminalById(terminalId, release);
       if (mountedRef.current && operation === openGenerationRef.current) {
         setOpening(false);
         setStatus(null);
       }
     },
-    [closeTerminalById],
+    [closeTerminalById, reportFocus],
   );
 
   const open = useCallback(
     async (mode: "observe" | "control", takeover = false, preserveOwnership = false) => {
-      if (!visibleRef.current || !paneId || !terminalRef.current || !fitRef.current) return;
+      if (
+        !visibleRef.current ||
+        !mountedRef.current ||
+        !terminalRef.current ||
+        !displayRef.current ||
+        !connectionRef.current.connectable ||
+        (mode === "control" && !connectionRef.current.canControl)
+      )
+        return "HERDR_ENDPOINT_UNAVAILABLE";
       const operation = ++openGenerationRef.current;
       openingStreamRef.current = false;
       earlyFramesRef.current = [];
@@ -134,8 +182,13 @@ export function TerminalDock({ pane, visible, expanded, onToggleExpanded, onPane
         return;
       }
       const terminal = terminalRef.current;
-      const fit = fitRef.current;
-      if (!terminal || !fit) {
+      const display = displayRef.current;
+      if (
+        !terminal ||
+        !display ||
+        !connectionRef.current.connectable ||
+        (mode === "control" && !connectionRef.current.canControl)
+      ) {
         if (operation === openGenerationRef.current && mountedRef.current) setOpening(false);
         return;
       }
@@ -143,8 +196,8 @@ export function TerminalDock({ pane, visible, expanded, onToggleExpanded, onPane
         terminal.reset();
         renderedPaneIdRef.current = requestedPaneId;
       }
-      fit.fit();
-      dimensionsRef.current = { cols: terminal.cols, rows: terminal.rows };
+      const next = display.setMode(mode === "observe" ? sourceRef.current : null);
+      dimensionsRef.current = next;
       setDimensions(dimensionsRef.current);
       setFollowingState(true);
       try {
@@ -156,7 +209,13 @@ export function TerminalDock({ pane, visible, expanded, onToggleExpanded, onPane
           rows: Math.max(1, terminal.rows),
           takeover,
         });
-        if (operation !== openGenerationRef.current || !visibleRef.current || requestedPaneId !== paneIdRef.current) {
+        if (
+          operation !== openGenerationRef.current ||
+          !visibleRef.current ||
+          requestedPaneId !== paneIdRef.current ||
+          !connectionRef.current.connectable ||
+          (mode === "control" && !connectionRef.current.canControl)
+        ) {
           await closeTerminalById(result.terminalId, true);
           return;
         }
@@ -166,12 +225,16 @@ export function TerminalDock({ pane, visible, expanded, onToggleExpanded, onPane
         openingStreamRef.current = false;
         const initialFrames = earlyFramesRef.current.filter((frame) => frame.terminalId === result.terminalId);
         earlyFramesRef.current = [];
-        modeRef.current = mode;
-        terminal.options.disableStdin = mode !== "control";
-        terminal.options.cursorBlink = mode === "control";
-        terminal.options.cursorInactiveStyle = mode === "control" ? "outline" : "none";
-        if (mode === "control") terminal.focus();
-        else terminal.blur();
+        const ownsKeyboard = mode === "control" && result.controller;
+        modeRef.current = ownsKeyboard ? "control" : "observe";
+        terminal.options.disableStdin = !ownsKeyboard;
+        terminal.options.cursorBlink = ownsKeyboard;
+        terminal.options.cursorInactiveStyle = ownsKeyboard ? "outline" : "none";
+        if (ownsKeyboard) {
+          rememberControlGrid(gridKey, next);
+          terminal.focus();
+        } else terminal.blur();
+        reportFocus();
         const nextState =
           mode === "control" ? (result.controller ? "controlling" : "controlled-elsewhere") : "observing";
         setOwnershipState(nextState === "controlled-elsewhere" ? nextState : null);
@@ -199,25 +262,18 @@ export function TerminalDock({ pane, visible, expanded, onToggleExpanded, onPane
         }
       }
     },
-    [closeTerminalById, paneId, setFollowingState, t],
+    [closeTerminalById, gridKey, paneId, reportFocus, setFollowingState, t],
   );
 
   const takeControl = useCallback(async () => {
     await runTerminalControlFlow({
-      confirmInitial: () =>
-        window.confirm(t("takeTerminalControlConfirm", "Take keyboard control of this Herdr pane?")),
-      confirmTakeover: () =>
-        window.confirm(
-          t(
-            "takeTerminalControlBusyConfirm",
-            "Another client controls this pane. Take over and disconnect that controller?",
-          ),
-        ),
+      confirmInitial: () => confirm(false),
+      confirmTakeover: () => confirm(true),
       openControl: (takeover) => open("control", takeover),
       restoreObserve: () => open("observe", false, true),
       onBusy: () => setOwnershipState("controlled-elsewhere"),
     });
-  }, [open, t]);
+  }, [open, confirm]);
 
   useEffect(() => {
     reopenObserveRef.current = async () => {
@@ -227,7 +283,9 @@ export function TerminalDock({ pane, visible, expanded, onToggleExpanded, onPane
 
   useEffect(() => {
     const mount = mountRef.current;
-    if (!mount) return;
+    const viewport = viewportRef.current;
+    const stage = stageRef.current;
+    if (!mount || !viewport || !stage) return;
     const { terminal, fit } = createXterm({
       cursorBlink: false,
       cursorInactiveStyle: "none",
@@ -235,14 +293,20 @@ export function TerminalDock({ pane, visible, expanded, onToggleExpanded, onPane
     });
     terminal.open(mount);
     terminalRef.current = terminal;
-    fitRef.current = fit;
+    const display = createTerminalViewport(viewport, stage, mount, terminal, fit, setScale);
+    displayRef.current = display;
+    terminal.attachCustomKeyEventHandler((event) => modeRef.current === "control" || event.key !== "Tab");
+    const { textarea } = terminal;
+    textarea?.addEventListener("focus", reportFocus);
+    textarea?.addEventListener("blur", reportFocus);
 
     const publishDimensions = () => {
       try {
-        fit.fit();
+        display.layout();
       } catch {
         return;
       }
+      if (modeRef.current !== "control" || !visibleRef.current) return;
       const next = { cols: terminal.cols, rows: terminal.rows };
       if (next.cols === dimensionsRef.current.cols && next.rows === dimensionsRef.current.rows) return;
       dimensionsRef.current = next;
@@ -252,24 +316,27 @@ export function TerminalDock({ pane, visible, expanded, onToggleExpanded, onPane
       if (resizeTimerRef.current) clearTimeout(resizeTimerRef.current);
       resizeTimerRef.current = setTimeout(() => {
         if (terminalIdRef.current !== terminalId) return;
-        if (modeRef.current === "observe") {
-          void reopenObserveRef.current();
-          return;
-        }
-        void call("herdr.terminal.resize", { terminalId, cols: next.cols, rows: next.rows }).catch((nextError) => {
-          setError(herdrErrorLabel(nextError, t));
-        });
+        if (modeRef.current !== "control") return;
+        void call("herdr.terminal.resize", { terminalId, ...next }).then(
+          () => rememberControlGrid(gridKey, next),
+          (nextError: unknown) => {
+            if (terminalIdRef.current === terminalId) setError(herdrErrorLabel(nextError, t));
+          },
+        );
       }, TERMINAL_RESIZE_DEBOUNCE_MS);
     };
 
     const resizeObserver = new ResizeObserver(publishDimensions);
-    resizeObserver.observe(mount);
+    resizeObserver.observe(viewport);
     const inputDisposable = terminal.onData((data) => {
       const terminalId = terminalIdRef.current;
-      if (!terminalId || modeRef.current !== "control") return;
+      if (!terminalId || !connectionRef.current.canControl || modeRef.current !== "control") return;
       void call("herdr.terminal.input", { terminalId, bytes: new TextEncoder().encode(data) }).catch((nextError) => {
         setError(herdrErrorLabel(nextError, t));
       });
+    });
+    const renderDisposable = terminal.onRender(() => {
+      if (terminalIdRef.current && modeRef.current === "observe") display.updateContent();
     });
     const scrollDisposable = terminal.onScroll(() => {
       const buffer = terminal.buffer.active;
@@ -279,12 +346,16 @@ export function TerminalDock({ pane, visible, expanded, onToggleExpanded, onPane
       resizeObserver.disconnect();
       inputDisposable.dispose();
       scrollDisposable.dispose();
+      renderDisposable.dispose();
       if (resizeTimerRef.current) clearTimeout(resizeTimerRef.current);
+      textarea?.removeEventListener("focus", reportFocus);
+      textarea?.removeEventListener("blur", reportFocus);
       terminal.dispose();
       terminalRef.current = null;
-      fitRef.current = null;
+      displayRef.current = null;
+      window.piBridge?.setTerminalFocused?.(false);
     };
-  }, [setFollowingState, t]);
+  }, [gridKey, reportFocus, setFollowingState, t]);
 
   const handleTerminalFrame = useCallback(
     (frame: TerminalFrameEvent) => {
@@ -307,7 +378,7 @@ export function TerminalDock({ pane, visible, expanded, onToggleExpanded, onPane
           terminalIdRef.current = null;
           lastSeqRef.current = null;
           void closeTerminalById(terminalId, true).finally(() => {
-            if (!visibleRef.current || !paneIdRef.current) return;
+            if (!visibleRef.current) return;
             void reopenObserveRef.current();
           });
         }
@@ -330,7 +401,7 @@ export function TerminalDock({ pane, visible, expanded, onToggleExpanded, onPane
       const recoveryMessage = nextStatus.error ? herdrErrorLabel(nextStatus.error, t) : null;
       const controllerWasHeld = modeRef.current === "control";
       setStatus(nextStatus);
-      if (nextStatus.mode) modeRef.current = nextStatus.mode;
+      modeRef.current = nextStatus.mode === "control" && nextStatus.controller ? "control" : "observe";
       if (nextStatus.state === "controlling" && !nextStatus.controller) {
         setOwnershipState("controlled-elsewhere");
       } else if (nextStatus.state === "controlling") {
@@ -346,10 +417,11 @@ export function TerminalDock({ pane, visible, expanded, onToggleExpanded, onPane
           terminalRef.current.options.cursorBlink = false;
           terminalRef.current.options.cursorInactiveStyle = "none";
         }
-        if (visibleRef.current && paneIdRef.current) void refreshFleet();
-        if (nextStatus.recovery === "reopen-observe" && visibleRef.current && paneIdRef.current) {
+        reportFocus();
+        if (visibleRef.current) void refreshFleet();
+        if (nextStatus.recovery === "reopen-observe" && visibleRef.current) {
           setTimeout(() => {
-            if (!visibleRef.current || !paneIdRef.current) return;
+            if (!visibleRef.current) return;
             void reopenObserveRef.current().finally(() => {
               if (mountedRef.current && recoveryMessage) setError(recoveryMessage);
             });
@@ -357,7 +429,7 @@ export function TerminalDock({ pane, visible, expanded, onToggleExpanded, onPane
         }
       }
     },
-    [refreshFleet, t],
+    [refreshFleet, reportFocus, t],
   );
 
   useEffect(() => {
@@ -419,16 +491,26 @@ export function TerminalDock({ pane, visible, expanded, onToggleExpanded, onPane
   );
 
   useEffect(() => {
-    if (!visible || !paneId || !terminalRef.current || !subscriptionsReady || !runtimeReady || snapshotMode) {
+    if (!visible || !connectable || !terminalRef.current || !subscriptionsReady || snapshotMode) {
       if (modeRef.current === "control" && terminalIdRef.current) setOwnershipState("controller-lost");
       void close(releaseControlOnViewCloseRef.current);
       return;
     }
     void open("observe");
-  }, [close, open, paneId, runtimeReady, snapshotMode, subscriptionsReady, visible]);
+  }, [close, connectable, open, snapshotMode, subscriptionsReady, visible]);
+
+  // Only a change to the source grid needs a new observe stream. Resizing the panel is local.
+  useEffect(() => {
+    if (!visible || !connectable || status?.state !== "observing" || snapshotMode) return;
+    if (source.cols === dimensions.cols && source.rows === dimensions.rows) return;
+    const timer = setTimeout(() => {
+      if (modeRef.current === "observe" && terminalIdRef.current === status.terminalId) void open("observe");
+    }, TERMINAL_RESIZE_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [visible, connectable, status, snapshotMode, source.cols, source.rows, dimensions, open]);
 
   useEffect(() => {
-    if (!snapshotMode || !visible || !paneId) return;
+    if (!snapshotMode || !visible || !connectable) return;
     let disposed = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const selectedPaneId = paneId;
@@ -472,13 +554,7 @@ export function TerminalDock({ pane, visible, expanded, onToggleExpanded, onPane
       disposed = true;
       if (timer) clearTimeout(timer);
     };
-  }, [paneId, snapshotMode, snapshotRefreshToken, t, visible]);
-
-  useEffect(() => {
-    if (!paneId || !runtimeReady || !fleet || fleet.stale) return;
-    if (fleet.panes.some((candidate) => candidate.id === paneId)) return;
-    void close(releaseControlOnViewCloseRef.current).finally(onPaneUnavailable);
-  }, [close, fleet, onPaneUnavailable, paneId, runtimeReady]);
+  }, [connectable, paneId, snapshotMode, snapshotRefreshToken, t, visible]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -557,124 +633,167 @@ export function TerminalDock({ pane, visible, expanded, onToggleExpanded, onPane
     setFollowingState(true);
   }, [setFollowingState]);
 
-  const state: HerdrTerminalState = getTerminalViewState({ opening, ownershipState, status });
+  const state: HerdrTerminalState = connectable ? getTerminalViewState({ opening, ownershipState, status }) : "closed";
   const stateText = terminalStateLabel(state, t);
-  const controlling = status?.mode === "control" && status.state === "controlling";
-  const livePane = (pane && fleet?.panes.find((candidate) => candidate.id === pane.id)) || pane;
-  const title = livePane?.agent?.name || livePane?.title || livePane?.id || "";
-  const detail = livePane ? `${livePane.agent?.kind ?? t("shellPane", "Shell pane")} · ${livePane.id}` : "";
+  const controlling = canControl && state === "controlling";
+  const controlDisabled =
+    !canControl || opening || !subscriptionsReady || !status || state === "closed" || state === "error";
+  const directory = pane?.cwd ?? pane?.foregroundCwd;
+  const offline =
+    runtime && runtime.status !== "ready"
+      ? herdrRuntimeStatusLabel(runtime.status, t)
+      : t("terminalStateClosed", "Disconnected");
+  const detail = [
+    directory ? getFileName(directory) : t("herdrTerminalViewport", "Herdr terminal viewport"),
+    paneId,
+  ].join(" · ");
 
   return (
     <div
       style={{
         height: "100%",
         display: "grid",
-        gridTemplateRows: pane ? "auto minmax(0, 1fr) auto" : "minmax(0, 1fr)",
+        gridTemplateRows: "auto minmax(0, 1fr) auto",
         background: "#09101d",
       }}
     >
-      {pane && (
-        <div
-          style={{
-            minHeight: 52,
-            display: "flex",
-            alignItems: "center",
-            flexWrap: "wrap",
-            gap: 9,
-            padding: "7px 9px 7px 11px",
-            borderBottom: "1px solid #243247",
-            background: "#111a2a",
-          }}
-        >
-          <div style={{ minWidth: 150, flex: "1 1 180px" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0 }}>
-              <span
-                style={{
-                  minWidth: 0,
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                  whiteSpace: "nowrap",
-                  color: "#edf5fd",
-                  fontSize: 12,
-                  fontWeight: 650,
-                }}
-              >
-                {title}
-              </span>
-              <span role="status" aria-live="polite" style={statusBadgeStyle(state)}>
-                <span aria-hidden="true" style={{ ...statusDotStyle, background: terminalStateColor(state) }} />
-                {stateText}
-              </span>
-            </div>
-            <div
-              title={detail}
+      <div
+        style={{
+          minHeight: 52,
+          display: "flex",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: 9,
+          padding: "7px 9px 7px 11px",
+          borderBottom: "1px solid #243247",
+          background: "#111a2a",
+        }}
+      >
+        <div style={{ minWidth: 150, flex: "1 1 180px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0 }}>
+            <span
               style={{
-                marginTop: 3,
-                color: "#8496ad",
-                fontFamily: "var(--font-mono)",
-                fontSize: 10,
+                minWidth: 0,
                 overflow: "hidden",
                 textOverflow: "ellipsis",
                 whiteSpace: "nowrap",
+                color: "#edf5fd",
+                fontSize: 12,
+                fontWeight: 650,
               }}
             >
-              {detail}
-            </div>
+              {label}
+            </span>
+            <span role="status" aria-live="polite" data-terminal-state={state} style={statusBadgeStyle(state)}>
+              <span aria-hidden="true" style={{ ...statusDotStyle, background: terminalStateColor(state) }} />
+              {stateText}
+            </span>
           </div>
-
-          <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
-            {!snapshotMode &&
-              (controlling ? (
-                <button
-                  type="button"
-                  disabled={opening}
-                  style={toolbarButtonStyle("neutral", opening)}
-                  onClick={() => void open("observe")}
-                >
-                  {t("releaseControl", "Release control")}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  disabled={opening}
-                  style={toolbarButtonStyle("control", opening)}
-                  onClick={() => void takeControl()}
-                >
-                  {t("takeControl", "Take control")}
-                </button>
-              ))}
-            <button
-              type="button"
-              disabled={opening}
-              style={toolbarButtonStyle("neutral", opening)}
-              onClick={() => {
-                if (snapshotMode) setSnapshotRefreshToken((token) => token + 1);
-                else void open("observe");
-              }}
-            >
-              {snapshotMode ? t("refreshTerminalSnapshot", "Refresh") : t("reconnectTerminal", "Reconnect")}
-            </button>
-            <button type="button" style={toolbarButtonStyle("neutral", false)} onClick={onToggleExpanded}>
-              {expanded ? t("restoreTerminal", "Restore") : t("expandTerminal", "Expand")}
-            </button>
+          <div
+            title={[directory, paneId].filter(Boolean).join(" · ")}
+            style={{
+              marginTop: 3,
+              color: "#8496ad",
+              fontFamily: "var(--font-mono)",
+              fontSize: 11,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {detail}
           </div>
         </div>
-      )}
+
+        <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+          {!snapshotMode &&
+            (controlling ? (
+              <button
+                type="button"
+                disabled={opening}
+                style={toolbarButtonStyle("neutral", opening)}
+                onClick={() => void open("observe")}
+              >
+                {t("releaseControl", "Release control")}
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={controlDisabled}
+                data-testid="herdr-take-control"
+                style={toolbarButtonStyle(controlDisabled ? "neutral" : "control", controlDisabled)}
+                onClick={() => void takeControl()}
+              >
+                {t("takeControl", "Take control")}
+              </button>
+            ))}
+          <button
+            type="button"
+            disabled={opening}
+            style={toolbarButtonStyle("neutral", opening)}
+            onClick={() => {
+              if (!connectable) onHerdrSettings();
+              else if (snapshotMode) setSnapshotRefreshToken((token) => token + 1);
+              else void open("observe");
+            }}
+          >
+            {!connectable
+              ? t("terminalConnectionSettings", "Connection settings")
+              : snapshotMode
+                ? t("refreshTerminalSnapshot", "Refresh")
+                : t("reconnectTerminal", "Reconnect")}
+          </button>
+          <button type="button" style={toolbarButtonStyle("neutral", false)} onClick={onToggleExpanded}>
+            {expanded ? t("restoreTerminal", "Restore") : t("expandTerminal", "Expand")}
+          </button>
+        </div>
+      </div>
 
       <div style={{ minHeight: 0, position: "relative", background: "#09101d" }}>
         <div
-          ref={mountRef}
+          ref={viewportRef}
+          tabIndex={original && !controlling && !snapshotMode && scale < 1 ? 0 : -1}
+          onKeyDownCapture={(event) => {
+            if (!original || controlling || event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return;
+            if (panObservation(event.currentTarget, event.key)) {
+              event.preventDefault();
+              event.stopPropagation();
+            }
+          }}
           aria-label={t("herdrTerminalViewport", "Herdr terminal viewport")}
           style={{
             position: "absolute",
             inset: 10,
             overflow: "hidden",
             borderRadius: 5,
-            opacity: pane && visible && !snapshotMode ? 1 : 0,
-            pointerEvents: pane && visible && !snapshotMode ? "auto" : "none",
+            opacity: visible && !snapshotMode ? (connectable ? 1 : 0.53) : 0,
+            pointerEvents: visible && !snapshotMode ? "auto" : "none",
           }}
-        />
-        {snapshotMode && pane && visible && (
+        >
+          <div ref={stageRef} style={{ position: "relative", overflow: "hidden", width: "100%", height: "100%" }}>
+            <div ref={mountRef} style={{ width: "100%", height: "100%", transformOrigin: "top left" }} />
+          </div>
+        </div>
+        {dialog}
+        {!connectable && visible && (
+          <div
+            role="status"
+            style={{
+              position: "absolute",
+              top: 12,
+              left: 12,
+              right: 12,
+              background: "#172235",
+              padding: "8px 12px",
+              borderRadius: 6,
+              color: "#e0eaf6",
+              fontSize: 12,
+            }}
+          >
+            {t("terminalOfflineHint", "Herdr · {status}. The display is not live.").replace("{status}", offline)}
+          </div>
+        )}
+        {snapshotMode && visible && (
           <div
             role="log"
             aria-label={t("herdrTerminalViewport", "Herdr terminal viewport")}
@@ -692,19 +811,7 @@ export function TerminalDock({ pane, visible, expanded, onToggleExpanded, onPane
             <pre style={{ margin: 0, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{snapshotText}</pre>
           </div>
         )}
-        {!pane && (
-          <div style={{ ...emptyStyle, position: "absolute", inset: 0 }}>
-            <div style={{ maxWidth: 280, textAlign: "center" }}>
-              <div style={{ color: "var(--text)", fontSize: 13, fontWeight: 650 }}>
-                {t("noTerminalPaneSelected", "No terminal pane selected")}
-              </div>
-              <div style={{ marginTop: 7, lineHeight: 1.6 }}>
-                {t("selectHerdrPane", "Select a Herdr pane to inspect or control it.")}
-              </div>
-            </div>
-          </div>
-        )}
-        {error && (
+        {connectable && error && (
           <div
             role="alert"
             style={{
@@ -727,56 +834,80 @@ export function TerminalDock({ pane, visible, expanded, onToggleExpanded, onPane
         )}
       </div>
 
-      {pane && (
-        <div
-          style={{
-            minHeight: 30,
-            padding: "0 10px",
-            display: "flex",
-            alignItems: "center",
-            gap: 9,
-            borderTop: "1px solid #243247",
-            background: "#0f1827",
-            color: "#8496ad",
-            fontFamily: "var(--font-mono)",
-            fontSize: 9,
-            fontVariantNumeric: "tabular-nums",
-          }}
-        >
-          <span style={{ color: controlling ? "#fbbf24" : "#93c5fd", fontWeight: 700 }}>
-            {controlling ? t("terminalControlMode", "CONTROL") : t("terminalObserveMode", "OBSERVE")}
-          </span>
-          <span>
-            {!snapshotMode && dimensions.cols > 0 && dimensions.rows > 0
-              ? `${dimensions.cols}×${dimensions.rows}`
-              : "—"}
-          </span>
-          <span>{snapshotMode ? t("terminalTextLabel", "TEXT") : t("terminalAnsiLabel", "ANSI")}</span>
-          <span style={{ minWidth: 0, flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-            {snapshotMode
+      <div
+        style={{
+          minHeight: 30,
+          padding: "0 10px",
+          display: "flex",
+          alignItems: "center",
+          gap: 9,
+          borderTop: "1px solid #243247",
+          background: "#0f1827",
+          color: "#8496ad",
+          fontFamily: "var(--font-mono)",
+          fontSize: 11,
+          fontVariantNumeric: "tabular-nums",
+        }}
+      >
+        <span style={{ color: controlling ? "#fbbf24" : "#93c5fd", fontWeight: 700 }}>
+          {!connectable
+            ? offline
+            : controlling
+              ? t("terminalControlMode", "CONTROL")
+              : t("terminalObserveMode", "OBSERVE")}
+        </span>
+        <span>
+          {!snapshotMode && dimensions.cols > 0 && dimensions.rows > 0 ? `${dimensions.cols}×${dimensions.rows}` : "—"}
+        </span>
+        <span>
+          {snapshotMode
+            ? t("terminalTextLabel", "TEXT")
+            : scale < 1 && !controlling
+              ? original
+                ? "100%"
+                : Math.round(scale * 100) + "%"
+              : t("terminalAnsiLabel", "ANSI")}
+        </span>
+        <span style={{ minWidth: 0, flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          {!connectable
+            ? t("terminalNotLive", "Not live")
+            : snapshotMode
               ? t("terminalTextSnapshot", "Read-only text snapshot, refreshed every second")
               : controlling
                 ? t("terminalKeyboardEnabled", "Keyboard input enabled")
                 : t("terminalReadOnly", "Read-only observation")}
-          </span>
-          <button type="button" style={footerButtonStyle} onClick={() => void copyRecentOutput()}>
-            {copied ? t("copied", "Copied") : t("copyRecentOutput", "Copy output")}
+        </span>
+        {connectable && !snapshotMode && !controlling && scale < 1 && (
+          <button
+            type="button"
+            style={footerButtonStyle}
+            data-viewport-zoom=""
+            onClick={() => {
+              if (!original) viewportRef.current?.focus({ preventScroll: true });
+              displayRef.current?.setOriginal(!original);
+              setOriginal(!original);
+            }}
+          >
+            {original ? t("terminalFit", "Fit to window") : t("terminalActualSize", "Actual size")}
           </button>
-          {!snapshotMode && !following && (
-            <button type="button" style={footerButtonStyle} onClick={jumpToLatest}>
-              {t("jumpToLatest", "Jump to latest")}
-            </button>
-          )}
-        </div>
-      )}
+        )}
+        <button type="button" style={footerButtonStyle} onClick={() => void copyRecentOutput()}>
+          {copied ? t("copied", "Copied") : t("copyRecentOutput", "Copy output")}
+        </button>
+        {!snapshotMode && !following && (
+          <button type="button" style={footerButtonStyle} onClick={jumpToLatest}>
+            {t("jumpToLatest", "Jump to latest")}
+          </button>
+        )}
+      </div>
     </div>
   );
 }
 
 function terminalStateLabel(state: HerdrTerminalState, t: (key: string, fallback: string) => string): string {
   if (state === "opening") return t("terminalStateOpening", "Connecting");
-  if (state === "observing") return t("terminalStateObserving", "Observing");
-  if (state === "controlling") return t("terminalStateControlling", "Controlling");
+  if (state === "observing") return t("terminalStateObserving", "Read-only");
+  if (state === "controlling") return t("terminalStateControlling", "Keyboard active");
   if (state === "controlled-elsewhere") return t("terminalStateControlledElsewhere", "Controlled elsewhere");
   if (state === "controller-lost") return t("terminalStateControllerLost", "Control lost");
   if (state === "error") return t("terminalStateError", "Error");
@@ -796,7 +927,7 @@ function terminalStateColor(state: HerdrTerminalState): string {
 function statusBadgeStyle(state: HerdrTerminalState): React.CSSProperties {
   const color = terminalStateColor(state);
   return {
-    height: 19,
+    height: 22,
     padding: "0 6px",
     display: "inline-flex",
     alignItems: "center",
@@ -806,7 +937,7 @@ function statusBadgeStyle(state: HerdrTerminalState): React.CSSProperties {
     borderRadius: 999,
     background: `color-mix(in srgb, ${color} 10%, #111a2a)`,
     color: "#cbd9e8",
-    fontSize: 9,
+    fontSize: 11,
     fontWeight: 650,
   };
 }
@@ -821,7 +952,7 @@ function toolbarButtonStyle(tone: "neutral" | "control", disabled: boolean): Rea
     background: control ? "#422006" : "#172235",
     color: control ? "#fde68a" : "#dbe7f3",
     cursor: disabled ? "default" : "pointer",
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: control ? 650 : 500,
     opacity: disabled ? 0.58 : 1,
     whiteSpace: "nowrap",
@@ -829,7 +960,7 @@ function toolbarButtonStyle(tone: "neutral" | "control", disabled: boolean): Rea
 }
 
 const footerButtonStyle: React.CSSProperties = {
-  height: 22,
+  height: 26,
   padding: "0 6px",
   flexShrink: 0,
   border: "none",
@@ -838,15 +969,6 @@ const footerButtonStyle: React.CSSProperties = {
   color: "#a9bad0",
   cursor: "pointer",
   fontFamily: "var(--font-sans)",
-  fontSize: 9,
+  fontSize: 11,
 };
 const statusDotStyle: React.CSSProperties = { width: 6, height: 6, borderRadius: "50%", flexShrink: 0 };
-const emptyStyle: React.CSSProperties = {
-  height: "100%",
-  display: "grid",
-  placeItems: "center",
-  padding: 20,
-  background: "var(--bg)",
-  color: "var(--text-muted)",
-  fontSize: 12,
-};

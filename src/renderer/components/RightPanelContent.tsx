@@ -4,7 +4,7 @@ import { call, subscribe } from "@/lib/api-client";
 import type { FileTab } from "@/lib/file-tab-state";
 import { RIGHT_PANEL_TOOL_IDS } from "@/lib/right-panel-tools";
 import { BrowserDock } from "./browser/BrowserDock";
-import { TerminalDock, TerminalPanel } from "./DeferredPanels";
+import { TerminalWorkspace } from "./DeferredPanels";
 import { FileExplorer } from "./FileExplorer";
 import { FileViewer } from "./FileViewer";
 import { ProcessPanel } from "./ProcessPanel";
@@ -81,11 +81,14 @@ export function RightPanelContent({
   projectRoot,
   fileCwd,
   explorer,
-  herdrTerminal,
+  terminalExpanded,
+  onToggleTerminalExpanded,
   processBadge,
   terminalBadge,
   onProcessCountChange,
   onOpenTool,
+  onNewWorktree,
+  onHerdrSettings,
 }: {
   activeTabId: string;
   activeFileTab: FileTab | null;
@@ -96,22 +99,33 @@ export function RightPanelContent({
   projectRoot: string | null;
   fileCwd: string | undefined;
   explorer: Omit<ComponentProps<typeof FileExplorer>, "cwd">;
-  herdrTerminal: Omit<ComponentProps<typeof TerminalDock>, "visible">;
+  terminalExpanded: boolean;
+  onToggleTerminalExpanded: () => void;
   processBadge: ReactNode;
   terminalBadge: ReactNode;
   onProcessCountChange: (count: number) => void;
   onOpenTool: (kind: RightPanelToolKind) => void;
+  onNewWorktree: () => void;
+  onHerdrSettings: () => void;
 }) {
   const { t } = useI18n();
   switch (activeTabId as RightPanelToolKind) {
     case "browser":
       return <BrowserDock visible={visible} ownerSessionId={ownerSessionId} />;
     case "terminal":
-      return <TerminalPanel cwd={explorerCwd} projectRoot={projectRoot} visible={visible} />;
+      return (
+        <TerminalWorkspace
+          cwd={explorerCwd}
+          projectRoot={projectRoot}
+          visible={visible}
+          expanded={terminalExpanded}
+          onToggleExpanded={onToggleTerminalExpanded}
+          onNewWorktree={onNewWorktree}
+          onHerdrSettings={onHerdrSettings}
+        />
+      );
     case "processes":
       return <ProcessPanel onActiveCountChange={onProcessCountChange} onOpenBrowser={() => onOpenTool("browser")} />;
-    case "herdr-terminal":
-      return <TerminalDock {...herdrTerminal} visible={visible} />;
     case "explorer":
       return explorerCwd ? (
         <div style={{ height: "100%", overflowY: "auto", overflowX: "hidden", paddingTop: 4 }}>

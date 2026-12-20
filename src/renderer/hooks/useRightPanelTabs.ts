@@ -1,7 +1,8 @@
-import { useEffect, useRef, type Dispatch } from "react";
+import { useEffect, useRef, type Dispatch, type RefObject } from "react";
 import { PANEL_HOME_TAB_ID, type FileTab, type FileTabAction, type FileTabState } from "@/lib/file-tab-state";
+import { currentPanelTabId } from "@/lib/right-panel-tools";
 import { readProjectPanelTabs, writeProjectPanelTabs } from "@/lib/panel-project-tabs";
-import { normalizeWorktreePathForComparison } from "@shared/worktree-path";
+import { normalizeWorktreePathForComparison, worktreePathsEqual } from "@shared/worktree-path";
 
 const RIGHT_PANEL_TOOLS_STORAGE_KEY = "pi-desktop:rightPanelTools";
 
@@ -11,7 +12,8 @@ function loadOpenTools<T extends string>(toolIds: readonly T[]): T[] {
     if (raw === null) return [...toolIds];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [...toolIds];
-    return toolIds.filter((id) => parsed.includes(id)).sort((a, b) => parsed.indexOf(a) - parsed.indexOf(b));
+    const saved = parsed.map((id) => currentPanelTabId(String(id)));
+    return toolIds.filter((id) => saved.includes(id)).sort((a, b) => saved.indexOf(a) - saved.indexOf(b));
   } catch {
     return [...toolIds];
   }
@@ -50,6 +52,7 @@ export function useProjectPanelTabs({
   activeProjectRoot,
   explorerTabId,
   selectExplorerOnCwdChange,
+  keepTabForCwdRef,
 }: {
   dispatch: Dispatch<FileTabAction>;
   fileTabs: FileTab[];
@@ -58,11 +61,15 @@ export function useProjectPanelTabs({
   activeProjectRoot: string | null;
   explorerTabId: string;
   selectExplorerOnCwdChange: boolean;
+  /** A directory whose next selection leaves the current tab in front. */
+  keepTabForCwdRef: RefObject<string | null>;
 }) {
   useEffect(() => {
-    if (!activeCwd || !selectExplorerOnCwdChange) return;
+    const keep = worktreePathsEqual(keepTabForCwdRef.current, activeCwd);
+    keepTabForCwdRef.current = null;
+    if (!activeCwd || !selectExplorerOnCwdChange || keep) return;
     dispatch({ type: "select", tabId: explorerTabId });
-  }, [activeCwd, dispatch, explorerTabId, selectExplorerOnCwdChange]);
+  }, [activeCwd, dispatch, explorerTabId, keepTabForCwdRef, selectExplorerOnCwdChange]);
 
   const projectKey = activeProjectRoot ? normalizeWorktreePathForComparison(activeProjectRoot) : null;
   const restoredKeyRef = useRef<string | null>(null);

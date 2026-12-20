@@ -56,7 +56,7 @@ class TerminalRegistry {
   private lastSize = { cols: 80, rows: 24 };
   private watchingHost = false;
   private readonly savedTabs = loadTerminalTabs();
-  private readonly choices = new Map<string, { id: string; showAll: boolean }>();
+  private readonly choices = new Map<string, { id: string | null; showAll: boolean }>();
   private nextNumber = Array.from(this.savedTabs.values()).reduce((next, tab) => Math.max(next, tab.number + 1), 1);
   private selectionOrder = this.savedTabs.size;
   private prompts: TerminalPrompts = { openLink: () => false, paste: () => false };
@@ -96,8 +96,9 @@ class TerminalRegistry {
     return root ? this.choices.get(root) : undefined;
   }
 
-  showProject(root: string): void {
-    this.choices.delete(root);
+  // Filtering is not a selection. Keep the last shell without changing its recency or taking input.
+  setProjectScope(root: string, showAll: boolean, id: string | null): void {
+    this.choices.set(root, { id, showAll });
     this.publish();
   }
 

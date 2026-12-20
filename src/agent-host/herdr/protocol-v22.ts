@@ -1,7 +1,7 @@
 import { HerdrBridgeError } from "./errors";
 
-/** All upstream method names used by Pi Desktop's Herdr protocol 20 adapter. */
-export const HERDR_V20_METHODS = {
+/** All upstream method names used by Pi Desktop's Herdr protocol 22 adapter. */
+export const HERDR_V22_METHODS = {
   ping: "ping",
   snapshot: "session.snapshot",
   eventsSubscribe: "events.subscribe",
@@ -28,9 +28,9 @@ export const HERDR_V20_METHODS = {
   agentRename: "agent.rename",
 } as const;
 
-export type HerdrV20Method = (typeof HERDR_V20_METHODS)[keyof typeof HERDR_V20_METHODS];
+export type HerdrV22Method = (typeof HERDR_V22_METHODS)[keyof typeof HERDR_V22_METHODS];
 
-export const HERDR_V20_EVENT_SUBSCRIPTIONS = [
+export const HERDR_V22_EVENT_SUBSCRIPTIONS = [
   "workspace.created",
   "workspace.updated",
   "workspace.metadata_updated",

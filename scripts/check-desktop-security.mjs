@@ -106,6 +106,7 @@ const windowsSbomBuild = read("scripts/generate-windows-sbom.mjs");
 const windowsSbomVerify = read("scripts/verify-windows-sbom.mjs");
 const terminalContract = read("src/contract/terminal.ts");
 const terminalCreateParams = /interface TerminalCreateParams \{([^}]*)\}/u.exec(terminalContract)?.[1] ?? "";
+const herdrHandlers = read("src/agent-host/handlers/herdr.ts");
 const terminalHandlers = read("src/agent-host/handlers/terminal.ts");
 const xtermSetup = read("src/renderer/lib/xterm-setup.ts");
 const sourceFiles = fs
@@ -416,7 +417,7 @@ const checks = [
   [
     bundledToolsBuild.includes("prepareHerdrTarget") &&
       bundledToolsBuild.includes("c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4") &&
-      windowsHerdrArtifact.sha256 === "0ab3d0fe1434d55757997542b978c771d642987bb15a7130f4160f0db38821d5" &&
+      windowsHerdrArtifact.sha256 === "d2c6c9c971c43a0bfdde8c692a9a1a7a45c3e4807cd01ae45662b4734fac1cbf" &&
       windowsHerdrArtifact.bundleFiles?.length === 7 &&
       bundledToolsBuild.includes("artifact.bundleFiles") &&
       herdrInstaller.includes("The bundled Herdr runtime failed integrity verification") &&
@@ -826,8 +827,15 @@ const checks = [
   [
     importersOf(/terminal\/(?:service|runtime|session|launch)["']/u).every((file) =>
       ["agent-host/handlers.ts", "agent-host/handlers/terminal.ts", "agent-host/handlers/worktrees.ts"].includes(file),
-    ) && xtermSetup.includes("registerOscHandler(52, () => true)"),
+    ) &&
+      !importersOf(/herdr\//u).some((file) => file.startsWith("agent-host/terminal/")) &&
+      xtermSetup.includes("registerOscHandler(52, () => true)"),
     "local terminals must stay unreachable from Agent tools and IM channels, and programs must not write the clipboard",
+  ],
+  [
+    /"herdr\.agent\.prepare": \{\s*params: \{ cwd: string; kind: HerdrStartableAgentKind \};/u.test(channelContract) &&
+      herdrHandlers.includes('assertHerdrParamKeys(params, ["cwd", "kind"])'),
+    "the Renderer may choose only the project directory and Agent kind when it starts an Agent",
   ],
   [
     /^npmRebuild: false$/mu.test(electronBuilderConfig) &&

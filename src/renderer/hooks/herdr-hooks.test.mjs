@@ -62,7 +62,7 @@ after(() => {
 const runtime = (revision) => ({
   status: "ready",
   mode: "attach",
-  version: "0.8.2",
+  version: "0.9.5",
   releaseControlOnViewClose: true,
   capabilities: {
     readOnly: true,

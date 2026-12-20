@@ -131,7 +131,7 @@ function verifyPackagedResources(resources, toolTarget) {
     ["PortableGit", "2.55.0.3"],
     ["jq", "1.8.2"],
     ["Bun", "1.3.14"],
-    ["Herdr", "0.8.2"],
+    ["Herdr", "0.9.5"],
   ]) {
     const tableRow = new RegExp(`^\\|\\s*${escapeRegExp(component)}\\s*\\|\\s*${escapeRegExp(version)}\\s*\\|`, "m");
     if (!tableRow.test(noticeText)) throw new Error(`Third-party notices are missing ${component} ${version}`);
@@ -378,7 +378,7 @@ function verifyBundledHerdr(resources, platform, arch, executeTool) {
   const catalog = JSON.parse(fs.readFileSync(path.join(herdrRoot, "runtime-catalog.json"), "utf8"));
   const target = `${platform}-${arch}`;
   const artifact = catalog.artifacts?.[target];
-  if (!artifact || catalog.version !== "0.8.2" || catalog.protocol !== 20 || catalog.apiSchemaVersion !== 1) {
+  if (!artifact || catalog.version !== "0.9.5" || catalog.protocol !== 22 || catalog.apiSchemaVersion !== 1) {
     throw new Error("Packaged Herdr catalog target is invalid");
   }
   const targetRoot = path.join(herdrRoot, "bin", target);

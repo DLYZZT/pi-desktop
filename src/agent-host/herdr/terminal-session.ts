@@ -7,7 +7,7 @@ import { callMain } from "../parent-rpc";
 import { getProcessStartFingerprint } from "../../shared/node/process-tree.ts";
 import { getManagedProcessOwnerIdentity } from "../managed-process/owner-identity";
 import { HerdrBridgeError } from "./errors";
-import { isRecord } from "./protocol-v20";
+import { isRecord } from "./protocol-v22";
 import { WindowsHerdrTerminalChild } from "./windows-terminal-child";
 
 const MAX_LINE_BYTES = 2 * 1024 * 1024;
@@ -430,7 +430,7 @@ export class HerdrTerminalSession {
 
   private schemaFailure(): void {
     this.schemaErrors += 1;
-    if (this.schemaErrors >= 3) this.closeWithError("Herdr terminal stream violated protocol 20.");
+    if (this.schemaErrors >= 3) this.closeWithError("Herdr terminal stream violated protocol 22.");
   }
 
   private closeWithError(message: string, recoverObserve = false): void {

@@ -28,6 +28,7 @@ import { isExecutionIntent, type ToolchainSnapshot } from "../shared/toolchains/
 import { readLegacyNpmCommand } from "./toolchains/legacy-npm-command";
 import { createElectronRuntimeFetch } from "./toolchains/electron-runtime-fetch";
 import { BrowserService } from "./browser/browser-service";
+import { sendWindowMenuCommand } from "./window-menu-command";
 import { findDesktopDeepLink, parseDesktopDeepLink } from "./deep-link";
 import { restartHostAfterExit } from "./host-install-recovery";
 import { ManagedProcessReaper, secureWindowsReaperDirectory } from "./managed-process/reaper";
@@ -40,6 +41,7 @@ import {
 import type { ManagedProcessCapability } from "../contract/processes";
 import { projectManagedProcessCapability, projectProcessContainmentCapability } from "./managed-process/capability";
 import { runPackagedCleanupFaultValidation } from "./packaged-cleanup-fault-validation";
+import { HerdrAttentionNotifier } from "./herdr/attention-notifier";
 import { HerdrRuntimeManager } from "./herdr/runtime-manager";
 import { resolveBundledHerdrRoot, resolveHerdrCatalogPath } from "./herdr/catalog";
 import { isHerdrSettings } from "../contract/herdr";
@@ -873,6 +875,25 @@ function startMainProcess(): void {
       }
     });
 
+    const herdrAttentionNotifier = new HerdrAttentionNotifier({
+      level: () => loadUiState().herdrNotifications,
+      language: getNativeLanguage,
+      isWindowFocused: () => {
+        const win = getMainWindow();
+        return Boolean(win && win.isVisible() && win.isFocused());
+      },
+      show: (copy, onClick) => {
+        if (!Notification.isSupported()) return null;
+        const notification = new Notification(copy);
+        notification.on("click", onClick);
+        notification.show();
+        return notification;
+      },
+      openPane: (paneId) => {
+        if (!getMainWindow()) createWindow();
+        sendWindowMenuCommand(getMainWindow, "herdr:open-pane", paneId);
+      },
+    });
     hostManager.setMessageListener((msg) => {
       if (packagedStartupValidation && (msg.type === "toolchain:ack" || msg.type === "managed-process-owner:ack"))
         finishPackagedStartupValidation();
@@ -906,6 +927,10 @@ function startMainProcess(): void {
           n.show();
           applyBadgeCount(unreadBadge + 1);
         }
+      } else if (msg.type === "herdr-agent-attention") {
+        const shown = herdrAttentionNotifier.handle(msg.attention);
+        appendMainLog(`herdr agent attention notified=${shown}`);
+        if (shown) applyBadgeCount(unreadBadge + 1);
       } else if (msg.type === "host-restarted") {
         for (const win of BrowserWindow.getAllWindows()) {
           win.webContents.send("host:restarted", { reason: String(msg.reason ?? "restart") });

@@ -3,6 +3,7 @@ import { defineTool, type ExtensionContext, type ToolDefinition } from "@earendi
 import { Type } from "typebox";
 import {
   HERDR_AGENT_PROMPT_MAX_BYTES,
+  HERDR_AGENT_ALIAS_MAX_LENGTH,
   HERDR_AGENT_ALIAS_PATTERN,
   HERDR_AGENT_WAIT_MAX_MS,
   HERDR_PANE_READ_MAX_BYTES,
@@ -589,7 +590,7 @@ export function createHerdrToolDefinitions(ownerCwd: string, bridge: HerdrBridge
         paneId,
         name: Type.String({
           minLength: 1,
-          maxLength: 64,
+          maxLength: HERDR_AGENT_ALIAS_MAX_LENGTH,
           pattern: HERDR_AGENT_ALIAS_PATTERN,
           description: "Lowercase Agent alias using letters, digits, underscores, or hyphens",
         }),
@@ -603,7 +604,7 @@ export function createHerdrToolDefinitions(ownerCwd: string, bridge: HerdrBridge
       name: "herdr_agent_close",
       label: "close Herdr agent pane",
       description:
-        "Terminate a detected Herdr Agent by closing its containing pane after an interactive local confirmation. Herdr v0.8.2 has no agent.stop API, so the result explicitly reports paneClosed=true.",
+        "Terminate a detected Herdr Agent by closing its containing pane after an interactive local confirmation. Herdr v0.9.5 has no agent.stop API, so the result explicitly reports paneClosed=true.",
       promptSnippet: "herdr_agent_close: close the Agent's pane only after the user accepts the Pi confirmation dialog",
       promptGuidelines: GUIDELINES,
       parameters: Type.Object({ paneId }),
@@ -617,7 +618,7 @@ export function createHerdrToolDefinitions(ownerCwd: string, bridge: HerdrBridge
           await requireDestructiveConfirmation(
             ctx,
             "Close Herdr Agent pane",
-            `Close the ${pane.agent.kind} Agent by closing pane ${pane.title ?? pane.id}? Herdr v0.8.2 cannot stop only the Agent; the pane and every process in it will terminate.`,
+            `Close the ${pane.agent.kind} Agent by closing pane ${pane.title ?? pane.id}? Herdr v0.9.5 cannot stop only the Agent; the pane and every process in it will terminate.`,
             { id: "herdr.closeAgentPane", paneId: pane.id, agentKind: pane.agent.kind },
             signal,
           );

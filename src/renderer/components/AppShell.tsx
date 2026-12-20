@@ -13,6 +13,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { SessionSidebar } from "./SessionSidebar";
+import type { NewWorktreeRequest } from "./sidebar/WorktreePicker";
 import { ChatWindow } from "./ChatWindow";
 import { BranchNavigator } from "./BranchNavigator";
 import type { SessionBranchNavigation } from "@/lib/branch-navigator-model";
@@ -45,7 +46,6 @@ import { initialRightPanelTabState, usePersistedRightPanelTools, useProjectPanel
 import {
   BROWSER_TAB_ID,
   EXPLORER_TAB_ID,
-  HERDR_TERMINAL_TAB_ID,
   PROCESSES_TAB_ID,
   TERMINAL_TAB_ID,
   RIGHT_PANEL_TOOL_IDS,
@@ -73,7 +73,8 @@ import { worktreePathsEqual } from "@shared/worktree-path";
 import type { BrowserAgentAuthorizationRequest, BrowserAgentAuthorizationDecision } from "../../contract/browser";
 import { isManagedProcessActiveState } from "@contract/processes";
 import { QuickHerdrFleet } from "./herdr/QuickHerdrFleet";
-import type { HerdrPane } from "@contract/herdr";
+import { agentTerminalTabs } from "@/lib/agent-terminal-tabs";
+import { useHerdrPaneRequest } from "@/hooks/useHerdrPaneRequest";
 
 const HERDR_TERMINAL_PANEL_RATIO = 0.55;
 const HERDR_TERMINAL_EXPANDED_RATIO = 0.72;
@@ -106,6 +107,9 @@ export function AppShell({
   // When user clicks +, we only store the cwd — no fake session id
   const [newSessionCwd, setNewSessionCwd] = useState<string | null>(null);
   const [worktreesRefreshKey, setWorktreesRefreshKey] = useState(0);
+  const [newWorktreeRequest, setNewWorktreeRequest] = useState<NewWorktreeRequest | null>(null);
+  /** Created from the terminal panel, which stays in front so an Agent can be started there. */
+  const terminalWorktreeRef = useRef<string | null>(null);
   const [sessionKey, setSessionKey] = useState(0);
   const [explorerRefreshKey, setExplorerRefreshKey] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -190,13 +194,29 @@ export function AppShell({
     initialRightPanelTabState,
   );
   usePersistedRightPanelTools(openToolTabs);
-  const [rightPanelOpen, setRightPanelOpen] = useState(false);
+  // Restore this window's terminal on reload. A new window still starts with its tools hidden.
+  const [rightPanelOpen, setRightPanelOpen] = useState(() => {
+    try {
+      return window.sessionStorage.getItem("pi-desktop:terminalPanelVisible") === "1";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem(
+        "pi-desktop:terminalPanelVisible",
+        rightPanelOpen && activeFileTabId === TERMINAL_TAB_ID ? "1" : "0",
+      );
+    } catch {
+      // Window storage may be unavailable.
+    }
+  }, [rightPanelOpen, activeFileTabId]);
   const [rightPanelBounds, setRightPanelBounds] = useState(() =>
     getRightPanelWidthBounds(window.innerWidth, sidebarOpen),
   );
   const rightPanelPreferredWidthRef = useRef(RIGHT_PANEL_DEFAULT_WIDTH);
   const rightPanelKindRef = useRef<RightPanelWidthKind>("files");
-  const [herdrTerminalPane, setHerdrTerminalPane] = useState<HerdrPane | null>(null);
   const [herdrTerminalExpanded, setHerdrTerminalExpanded] = useState(false);
   const herdrTerminalRestoreRef = useRef<{ width: number; sidebarOpen: boolean } | null>(null);
   const terminalCount = useRunningTerminalCount();
@@ -322,7 +342,7 @@ export function AppShell({
       const bounds = getRightPanelWidthBounds(window.innerWidth, sidebarOpen, rightPanelMaxRatio);
       setRightPanelBounds(bounds);
       setRightPanelWidth(
-        activeFileTabId === HERDR_TERMINAL_TAB_ID && herdrTerminalExpanded
+        activeFileTabId === TERMINAL_TAB_ID && herdrTerminalExpanded
           ? bounds.maxWidth
           : clampRightPanelWidth(
               rightPanelPreferredWidthRef.current,
@@ -464,7 +484,7 @@ export function AppShell({
   }, [herdrTerminalExpanded, restoreHerdrTerminalLayout, rightPanelWidth, sidebarOpen]);
 
   useEffect(() => {
-    if ((activeFileTabId === HERDR_TERMINAL_TAB_ID && rightPanelOpen) || !herdrTerminalExpanded) return;
+    if ((activeFileTabId === TERMINAL_TAB_ID && rightPanelOpen) || !herdrTerminalExpanded) return;
     restoreHerdrTerminalLayout();
   }, [activeFileTabId, herdrTerminalExpanded, restoreHerdrTerminalLayout, rightPanelOpen]);
 
@@ -481,6 +501,25 @@ export function AppShell({
   const [initialSessionRestored, setInitialSessionRestored] = useState<boolean>(() => !initialSessionId);
   // Suppresses sessionKey bump in handleCwdChange during the initial URL restore
   const suppressCwdBumpRef = useRef(false);
+
+  const showAgentTerminals = useCallback(() => {
+    dispatchFileTab({ type: "openTool", toolId: TERMINAL_TAB_ID });
+    openRightPanel();
+  }, [openRightPanel]);
+
+  useHerdrPaneRequest(
+    () => {
+      setSettingsOpen(false);
+      agentTerminalTabs.showNotice("opening");
+      showAgentTerminals();
+    },
+    (found) => {
+      // The user may have moved on to another terminal while Herdr was still connecting.
+      if (agentTerminalTabs.getSnapshot().notice !== "opening") return;
+      if (found) agentTerminalTabs.open(found.pane, found.sessionName);
+      else agentTerminalTabs.showNotice("missing");
+    },
+  );
 
   // Deep link + menu actions from Electron main
   useEffect(() => {
@@ -701,7 +740,6 @@ export function AppShell({
 
   // Closing the last tab leaves the pinned home page, from which any panel can be reopened.
   const handleCloseFileTab = useCallback((tabId: string) => {
-    if (tabId === HERDR_TERMINAL_TAB_ID) setHerdrTerminalPane(null);
     dispatchFileTab({ type: "close", tabId, fallbackTabId: PANEL_HOME_TAB_ID });
   }, []);
   const openRightPanelTool = useCallback((toolId: RightPanelToolKind) => {
@@ -720,7 +758,12 @@ export function AppShell({
 
   const activeFileTab = fileTabs.find((t) => t.id === activeFileTabId) ?? null;
   const { labels: rightPanelToolLabels } = useRightPanelToolCopy();
-  const terminalBadge = terminalCount > 0 ? <RightPanelCountBadge>{terminalCount}</RightPanelCountBadge> : undefined;
+  const terminalBadge =
+    terminalCount > 0 ? (
+      <RightPanelCountBadge>
+        {t("terminalLocalCount", "Local {count}").replace("{count}", String(terminalCount))}
+      </RightPanelCountBadge>
+    ) : undefined;
   const panelAction = rightPanelOpen
     ? t("hideToolsPanel", "Hide tools panel")
     : t("showToolsPanel", "Show tools panel");
@@ -728,7 +771,7 @@ export function AppShell({
     panelAction,
     t("toolsPanelHint", "Files, browser, terminal and processes"),
     terminalCount
-      ? t("terminalRunningCount", "{count} running terminal(s)").replace("{count}", String(terminalCount))
+      ? t("terminalRunningCount", "{count} running local terminal(s)").replace("{count}", String(terminalCount))
       : null,
   ]
     .filter(Boolean)
@@ -749,7 +792,13 @@ export function AppShell({
     activeProjectRoot,
     explorerTabId: EXPLORER_TAB_ID,
     selectExplorerOnCwdChange: !isMobile,
+    keepTabForCwdRef: terminalWorktreeRef,
   });
+
+  const requestNewWorktree = useCallback(() => {
+    setSidebarOpen(true);
+    setNewWorktreeRequest({ onCreated: (path) => (terminalWorktreeRef.current = path) });
+  }, []);
 
   const sidebarContent = (
     <>
@@ -761,6 +810,7 @@ export function AppShell({
         onInitialRestoreDone={handleInitialRestoreDone}
         sessionList={sessionList}
         worktreesRefreshKey={worktreesRefreshKey}
+        newWorktreeRequest={newWorktreeRequest}
         onSessionDeleted={handleSessionDeleted}
         selectedCwd={selectedSession?.cwd ?? newSessionCwd ?? null}
         onCwdChange={handleCwdChange}
@@ -1116,10 +1166,9 @@ export function AppShell({
                 isMobile={isMobile}
                 alignRight={!selectedSession}
                 rightInset={!selectedSession && !rightPanelOpen ? 44 : 0}
-                onOpenTerminal={(pane) => {
-                  setHerdrTerminalPane(pane);
-                  dispatchFileTab({ type: "openTool", toolId: HERDR_TERMINAL_TAB_ID });
-                  openRightPanel();
+                onOpenTerminal={(pane, sessionName) => {
+                  agentTerminalTabs.open(pane, sessionName);
+                  showAgentTerminals();
                 }}
               />
             )}
@@ -1399,16 +1448,18 @@ export function AppShell({
                 refreshKey: explorerRefreshKey,
                 onAtMention: handleAtMention,
               }}
-              herdrTerminal={{
-                pane: herdrTerminalPane,
-                expanded: herdrTerminalExpanded,
-                onToggleExpanded: toggleHerdrTerminalExpanded,
-                onPaneUnavailable: () => setHerdrTerminalPane(null),
-              }}
+              terminalExpanded={herdrTerminalExpanded}
+              onToggleTerminalExpanded={toggleHerdrTerminalExpanded}
               processBadge={processBadge}
               terminalBadge={terminalBadge}
               onProcessCountChange={setManagedProcessCount}
               onOpenTool={openRightPanelTool}
+              onHerdrSettings={() => {
+                setSettingsInitialTab("herdr");
+                setSettingsNavigationRequestId((id) => id + 1);
+                setSettingsOpen(true);
+              }}
+              onNewWorktree={requestNewWorktree}
             />
           </div>
         </div>
@@ -1460,7 +1511,9 @@ export function AppShell({
           <line x1="15" y1="3" x2="15" y2="21" />
         </svg>
         {(!rightPanelOpen || !openToolTabs.includes(TERMINAL_TAB_ID)) && terminalBadge && (
-          <span style={{ position: "absolute", top: 0, right: 0, display: "flex" }}>{terminalBadge}</span>
+          <span style={{ position: "absolute", top: 0, right: 0, display: "flex" }}>
+            <RightPanelCountBadge>{terminalCount}</RightPanelCountBadge>
+          </span>
         )}
       </button>
       {settingsOpen && (

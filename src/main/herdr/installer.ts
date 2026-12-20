@@ -14,7 +14,7 @@ import {
   type HerdrRuntimeCatalog,
 } from "./catalog.ts";
 
-const HERDR_LICENSE_URL = "https://github.com/herdrdev/herdr/blob/v0.8.2/LICENSE";
+const HERDR_LICENSE_URL = "https://github.com/herdrdev/herdr/blob/v0.9.5/LICENSE";
 
 export interface BundledHerdrManifest {
   schemaVersion: 1;

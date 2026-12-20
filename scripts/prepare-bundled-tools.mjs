@@ -27,7 +27,7 @@ const herdrOutputRoot = path.join(root, "build", "herdr", "bin");
 const herdrCacheRoot = path.join(root, "build", "herdr", ".cache");
 const herdrLicense = {
   name: "Herdr-LICENSE",
-  url: "https://raw.githubusercontent.com/herdrdev/herdr/v0.8.2/LICENSE",
+  url: "https://raw.githubusercontent.com/herdrdev/herdr/v0.9.5/LICENSE",
   bytes: 11357,
   sha256: "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
 };

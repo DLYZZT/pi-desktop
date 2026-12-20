@@ -49,8 +49,8 @@ function descriptor(executable) {
     executable,
     endpoint: "/tmp/unused.sock",
     binarySource: "custom",
-    version: "0.8.2",
-    protocol: 20,
+    version: "0.9.5",
+    protocol: 22,
     schemaVersion: 1,
   };
 }

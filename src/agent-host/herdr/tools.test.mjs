@@ -7,8 +7,8 @@ function runtime(status = "ready") {
   return {
     status,
     mode: "attach",
-    version: "0.8.2",
-    protocol: 20,
+    version: "0.9.5",
+    protocol: 22,
     schemaVersion: 1,
     sessionName: "default",
     capabilities: {

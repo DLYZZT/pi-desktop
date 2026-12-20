@@ -9,7 +9,11 @@ import type { DesktopMenuEvent, DesktopUpdateState, HostStatus, PiBridge } from 
 import type { BrowserEvent } from "../contract/browser";
 import { EarlyEventReplay } from "./early-event-replay";
 import { isTrustedPreloadLocation } from "./preload-location-policy";
-import { isValidDeepLinkSessionMessage, selectTransferredHostPort } from "./preload-message-policy";
+import {
+  isValidDeepLinkSessionMessage,
+  isValidHerdrPaneMessage,
+  selectTransferredHostPort,
+} from "./preload-message-policy";
 
 const preloadLocation = (globalThis as unknown as { location?: { href?: unknown } }).location?.href;
 
@@ -27,6 +31,7 @@ if (typeof preloadLocation === "string" && isTrustedPreloadLocation(preloadLocat
 
   // Buffer one bounded generation per fixed event until Renderer listeners subscribe.
   const deepLinkEvents = new EarlyEventReplay<string>();
+  const herdrPaneEvents = new EarlyEventReplay<string>();
   const menuEvents = [
     "new-session",
     "settings",
@@ -41,6 +46,10 @@ if (typeof preloadLocation === "string" && isTrustedPreloadLocation(preloadLocat
   ipcRenderer.on("deep-link:session", (_e, sessionId: unknown) => {
     if (!isValidDeepLinkSessionMessage(sessionId)) return;
     deepLinkEvents.emit(sessionId);
+  });
+
+  ipcRenderer.on("herdr:open-pane", (_e, paneId: unknown) => {
+    if (isValidHerdrPaneMessage(paneId)) herdrPaneEvents.emit(paneId);
   });
 
   // Main can send a menu command as soon as a newly created page finishes
@@ -175,6 +184,7 @@ if (typeof preloadLocation === "string" && isTrustedPreloadLocation(preloadLocat
     onDeepLinkSession: (cb) => {
       return deepLinkEvents.subscribe(cb);
     },
+    onOpenHerdrPane: (cb) => herdrPaneEvents.subscribe(cb),
     onBrowserEvent: (cb) => {
       const handler = (_: Electron.IpcRendererEvent, event: BrowserEvent) => cb(event);
       ipcRenderer.on("browser:event", handler);

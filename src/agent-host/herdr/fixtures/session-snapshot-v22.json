@@ -1,15 +1,15 @@
 {
   "type": "session_snapshot",
   "snapshot": {
-    "version": "0.8.2",
-    "protocol": 20,
+    "version": "0.9.5",
+    "protocol": 22,
     "focused_workspace_id": "w1",
     "focused_tab_id": "w1:t1",
     "focused_pane_id": "w1:p1",
     "workspaces": [
       {
         "workspace_id": "w1",
-        "label": "protocol-v20",
+        "label": "protocol-v22",
         "focused": true,
         "active_tab_id": "w1:t1",
         "number": 1,
@@ -36,8 +36,8 @@
         "pane_id": "w1:p1",
         "terminal_id": "term_fixture",
         "focused": true,
-        "cwd": "/tmp/protocol-v20",
-        "foreground_cwd": "/tmp/protocol-v20",
+        "cwd": "/tmp/protocol-v22",
+        "foreground_cwd": "/tmp/protocol-v22",
         "agent_status": "working",
         "revision": 7,
         "scroll": {
