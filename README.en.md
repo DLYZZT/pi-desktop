@@ -16,7 +16,7 @@ Local-first · No internal server · Cross-platform
 
 **English** · [简体中文](./README.md)
 
-[Download v0.8.0](https://github.com/DLYZZT/pi-desktop/releases/tag/v0.8.0) · [Screenshots](#screenshots) · [Features](#features) · [Quick start](#quick-start) · [Architecture](#architecture) · [Changelog](https://github.com/DLYZZT/pi-desktop/releases) · [Roadmap](#roadmap)
+[Download v0.9.0](https://github.com/DLYZZT/pi-desktop/releases/tag/v0.9.0) · [Screenshots](#screenshots) · [Features](#features) · [Quick start](#quick-start) · [Architecture](#architecture) · [Changelog](https://github.com/DLYZZT/pi-desktop/releases) · [Roadmap](#roadmap)
 
 </div>
 
@@ -207,9 +207,9 @@ Generated images appear in final replies and remain viewable when session histor
 
 ### Use a desktop build
 
-The latest stable version is [v0.8.0](https://github.com/DLYZZT/pi-desktop/releases/tag/v0.8.0), with builds for macOS Apple Silicon and Intel, Windows x64, and Linux x64.
+The latest stable version is [v0.9.0](https://github.com/DLYZZT/pi-desktop/releases/tag/v0.9.0), with builds for macOS Apple Silicon and Intel, Windows x64, and Linux x64.
 
-Version 0.8.0 bundles Pi Coding Agent 1.10.0. Both model pickers support source labels, search, and favorites. Codemode waits for the MCP servers a script names. You can browse sessions by project, pin projects and sessions, and reopen an earlier prompt for editing from the branch tree. Switching projects restores each project's open file tabs. To build locally, [run from source](#run-locally).
+Version 0.9.0 bundles Pi Coding Agent 1.10.0 and Herdr 0.9.5. The right-side Terminal panel can manage local shells and Herdr Agents together, restore tabs by project, start a locally installed Agent from the current directory, and keep observation read-only until you explicitly take control. To build locally, [run from source](#run-locally).
 
 Regular users do not need to install the Pi CLI, Pi Coding Agent, Node.js, or npm just to use the Agent. When a Skill, Plugin, or Agent script needs additional developer tools, the application first reuses healthy system installations and can install private runtimes after explicit user confirmation.
 
