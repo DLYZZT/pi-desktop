@@ -216,7 +216,13 @@ export class TerminalSession {
       this.options.emitOutput({ terminalId: this.id, seq: chunk.seq, bytes: chunk.bytes });
     } else if (frame.type === TERMINAL_FRAME.spawned) {
       const { pid } = parseTerminalJson(frame);
-      if (!Number.isSafeInteger(pid) || (pid as number) <= 1) throw new Error("Invalid shell process");
+      // node-pty's Windows ConPTY backend reports PID 0 until its data pipe is
+      // ready. Windows cleanup is owned by the helper Job, so there is no shell
+      // process group to terminate from this value. POSIX still requires a
+      // verified process-group leader for orphan cleanup.
+      const valid =
+        Number.isSafeInteger(pid) && (process.platform === "win32" ? (pid as number) >= 0 : (pid as number) > 1);
+      if (!valid) throw new Error("Invalid shell process");
       this.shellPid = pid as number;
       this.state = "running";
       this.started.resolve();
