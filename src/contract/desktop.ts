@@ -130,6 +130,8 @@ export interface DesktopUiState {
   chatAppearance?: ChatAppearancePreferences;
   herdrSettings?: HerdrSettings;
   herdrNotifications?: HerdrNotificationLevel;
+  /** Directories opened from the project picker, newest first. */
+  recentCwds?: string[];
 }
 
 export type DesktopUiStatePatch = Partial<DesktopUiState>;

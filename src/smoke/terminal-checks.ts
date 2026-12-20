@@ -99,6 +99,10 @@ export async function runTerminalChecks(win: BrowserWindow, call: Call, projectS
     await until(() => selected() === 1 && document.activeElement === tabs()[1], 'Arrow key left the tab list');
     tabs()[0].click();
     await until(() => selected() === 0 && focused(), 'First terminal did not activate again');
+    panel().querySelector('.xterm textarea').dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true }));
+    const rename = await until(() => panel().querySelector('.terminal-chip input'), 'F2 did not rename the clicked tab');
+    rename.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await until(() => !panel().querySelector('.terminal-chip input') && focused(), 'Leaving rename lost the shell');
     panel().querySelectorAll('.terminal-close')[1].click();
     const modal = await until(() => panel().querySelector('dialog[open]'), 'Missing confirmation');
     modal.querySelector('button').click();

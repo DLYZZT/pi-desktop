@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /** Dev orchestration: Vite (renderer) + tsup watch (main/preload/host) + Electron. */
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { resolveElectronBinary, resolvePackageFile, terminateProcessTree } from "./process-utils.mjs";
@@ -77,6 +78,30 @@ export function stopOnSignals(runtime) {
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(signal, () => runtime.shutdown(0));
 }
 
+/** Source checkouts do not ship the Herdr binary. Managed mode can install it only after this prepare step. */
+export function ensureBundledHerdr(projectRoot = root) {
+  const target = `${process.platform}-${process.arch}`;
+  const executable = path.join(
+    projectRoot,
+    "build",
+    "herdr",
+    "bin",
+    target,
+    process.platform === "win32" ? "herdr.exe" : "herdr",
+  );
+  if (existsSync(executable)) return;
+  console.log("[dev] preparing bundled Herdr runtime…");
+  const prepared = spawnSync("npm", ["run", "prepare:bundled-tools", "--", "--target", target], {
+    cwd: projectRoot,
+    stdio: "inherit",
+    shell: process.platform === "win32",
+  });
+  if (prepared.status !== 0)
+    console.warn(
+      "[dev] Herdr runtime was not prepared. Managed mode stays unavailable until Developer Tools can install it.",
+    );
+}
+
 async function waitForSuccessfulBuild(child) {
   const result = await new Promise((resolve) => {
     child.once("error", (error) => resolve({ error }));
@@ -90,6 +115,8 @@ async function waitForSuccessfulBuild(child) {
 export async function runDev(projectRoot = root) {
   const runtime = createDevRuntime(projectRoot);
   stopOnSignals(runtime);
+
+  ensureBundledHerdr(projectRoot);
 
   console.log("[dev] building main/preload/host…");
   const initialBuild = runtime.run("initial build", process.execPath, ["scripts/build-main.mjs"], { fatal: false });

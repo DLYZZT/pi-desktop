@@ -98,6 +98,9 @@ async function mount(
       async selectDirectory() {
         return directoryChoices.shift() ?? null;
       },
+      async getUiState() {
+        return {};
+      },
     },
     localStorage: {
       getItem: (key) => storage.get(key) ?? null,
@@ -320,6 +323,17 @@ test("running subscriptions installed after unmount are released once", async (t
   assert.equal(fixture.sources[0].closed, 1);
   await act(async () => fixture.sources[0].on({ type: "running", sessionIds: ["late"] }));
   assert.equal(fixture.requests.length, 1);
+});
+
+test("reload restores the last opened project when it has no sessions yet", async (t) => {
+  const fixture = await mount(t, { sidebar: true, selectedCwd: null });
+  globalThis.window.piBridge.getUiState = async () => ({ recentCwds: ["/opened-project"] });
+  await fixture.reply(0, response([]));
+  await act(async () => {});
+  assert.deepEqual(fixture.next("system.validateCwd").params, { path: "/opened-project" });
+  await fixture.replyRpc("system.validateCwd", { ok: true, path: "/opened-project" });
+  assert.equal(fixture.selectedDirectories.at(-1), "/opened-project");
+  await fixture.unmount();
 });
 
 test("custom and native directory choices use canonical RPC results and preserve validation failures", async (t) => {

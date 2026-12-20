@@ -93,7 +93,7 @@ test("terminal and browser widths are independent of files, including a narrow t
   globalThis.window = {
     localStorage: { getItem: (key) => data.get(key), setItem: (key, value) => data.set(key, value) },
   };
-  assert.equal(initialRightPanelPreferredWidth("terminal"), 520);
+  assert.equal(initialRightPanelPreferredWidth("terminal"), 720);
   persistRightPanelPreferredWidth(407, "files");
   persistRightPanelPreferredWidth(280, "terminal");
   persistRightPanelPreferredWidth(601, "browser");

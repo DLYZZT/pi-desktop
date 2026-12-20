@@ -1,4 +1,4 @@
-import { type Ref, useLayoutEffect, useRef, useState } from "react";
+import { type Ref, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { worktreePathsEqual } from "@shared/worktree-path";
 import { useI18n } from "@/i18n";
 import { getFileName } from "@/lib/file-paths";
@@ -53,6 +53,20 @@ export function TerminalTabs({
     if (list) list.scrollLeft += direction * Math.max(48, list.clientWidth - 32);
   };
   const [editing, setEditing] = useState<string | null>(null);
+  useEffect(() => {
+    const renameActive = (event: KeyboardEvent) => {
+      if (event.key !== "F2" || event.defaultPrevented || event.repeat || !activeId || editing) return;
+      const panel = strip.current?.closest("[data-terminal-panel]");
+      const target = event.target;
+      if (!panel || !(target instanceof Node) || !panel.contains(target)) return;
+      // Vim and other full-screen programs keep F2. At the shell prompt, F2 renames the tab.
+      if (terminalRegistry.usingAlternateScreen(activeId)) return;
+      event.preventDefault();
+      setEditing(activeId);
+    };
+    window.addEventListener("keydown", renameActive);
+    return () => window.removeEventListener("keydown", renameActive);
+  }, [activeId, editing]);
   const listLabel = t("terminalList", "Open terminals");
   const rename = t("terminalRename", "Rename terminal");
   const filterLabel = showAll

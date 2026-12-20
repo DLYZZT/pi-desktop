@@ -63,3 +63,16 @@ export function pastedText(value: string): string {
 export function pasteNeedsConfirmation(text: string, bracketedPaste: boolean): boolean {
   return !bracketedPaste && /[\r\n]/u.test(text);
 }
+
+/** Linux and Windows paste with Ctrl+V. Ctrl+Shift+V stays available for terminal users. */
+export function terminalClipboardAction(
+  event: Pick<KeyboardEvent, "key" | "ctrlKey" | "shiftKey" | "altKey" | "metaKey">,
+  platform: string | undefined,
+  hasSelection: boolean,
+): "copy" | "paste" | null {
+  if (platform === "darwin" || !event.ctrlKey || event.altKey || event.metaKey) return null;
+  const key = event.key.toLowerCase();
+  if (key === "c" && (event.shiftKey || hasSelection)) return "copy";
+  if (key === "v") return "paste";
+  return null;
+}
