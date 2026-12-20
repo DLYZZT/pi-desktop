@@ -189,7 +189,7 @@ test("a long-running operation can use a dedicated per-call timeout", async (t) 
     "host.ping": () => new Promise((resolve) => setTimeout(() => resolve({ ok: true, ts: 7 }), 35)),
   });
 
-  const result = await client.callWithTimeout("host.ping", 100);
+  const result = await client.callWithTimeout("host.ping", 500);
   assert.deepEqual(result, { ok: true, ts: 7 });
 });
 

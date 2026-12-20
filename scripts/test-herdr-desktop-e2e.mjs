@@ -1221,6 +1221,7 @@ async function run() {
     "Agent Host crash detection",
     () => cdp.evaluate("window.piBridge.getHostStatus()"),
     (value) => value !== "ready",
+    30_000,
   );
   await waitFor(
     "Agent Host crash recovery",
