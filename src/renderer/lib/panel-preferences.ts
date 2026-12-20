@@ -11,6 +11,10 @@ const widthKeys = {
   terminal: "pi-desktop.terminal-panel-width",
 };
 
+/** About 80 columns at the terminal font, so a prompt and a short command stay on one line. */
+export const TERMINAL_PANEL_DEFAULT_WIDTH = 720;
+const BROWSER_PANEL_DEFAULT_WIDTH = 520;
+
 export function initialRightPanelPreferredWidth(kind: RightPanelWidthKind = "files"): number {
   const key = (kind === "browser" || kind === "terminal") && widthKeys[kind];
   try {
@@ -20,7 +24,11 @@ export function initialRightPanelPreferredWidth(kind: RightPanelWidthKind = "fil
   } catch {
     // Storage is optional.
   }
-  return key ? 520 : RIGHT_PANEL_DEFAULT_WIDTH;
+  return kind === "terminal"
+    ? TERMINAL_PANEL_DEFAULT_WIDTH
+    : key
+      ? BROWSER_PANEL_DEFAULT_WIDTH
+      : RIGHT_PANEL_DEFAULT_WIDTH;
 }
 
 export function persistRightPanelPreferredWidth(width: number, kind: RightPanelWidthKind): void {

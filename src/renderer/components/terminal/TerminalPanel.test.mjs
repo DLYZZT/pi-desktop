@@ -8,7 +8,7 @@ import { importTestBundle } from "#test-bundle";
 const globals = ["window", "document", "IS_REACT_ACT_ENVIRONMENT"];
 const previous = globals.map((key) => globalThis[key]);
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-globalThis.window = { localStorage: { getItem: () => null } };
+globalThis.window = { localStorage: { getItem: () => null }, addEventListener() {}, removeEventListener() {} };
 globalThis.document = { activeElement: null, addEventListener() {}, removeEventListener() {} };
 after(() =>
   globals.forEach((key, i) => {

@@ -1,5 +1,5 @@
 import { useSessionBodySearch } from "@/hooks/useSessionBodySearch";
-import { subscribeRunning } from "@/lib/api-client";
+import { call, subscribeRunning } from "@/lib/api-client";
 import { useEffect, useState, useCallback, useMemo, useRef, useSyncExternalStore } from "react";
 import type { SessionInfo } from "@/lib/types";
 import { useI18n } from "@/i18n";
@@ -280,10 +280,28 @@ export function SessionSidebar({
       onInitialRestoreDone?.();
     }
 
-    if (selectedCwd === null) {
-      const projects = getRecentProjects(allSessions);
-      if (projects.length > 0) setSelectedCwd(projects[0]);
+    if (selectedCwd !== null) return;
+    const projects = getRecentProjects(allSessions);
+    if (projects.length > 0) {
+      setSelectedCwd(projects[0]);
+      return;
     }
+    // A project opened before any session exists is not in the session list.
+    // Reload would otherwise drop it, and the terminal would ask for a project again.
+    let cancelled = false;
+    void (async () => {
+      try {
+        const recent = (await window.piBridge?.getUiState())?.recentCwds?.[0];
+        if (cancelled || !recent) return;
+        const result = await call("system.validateCwd", { path: recent });
+        if (!cancelled && result.ok) setSelectedCwd(result.path);
+      } catch {
+        // The folder may have been removed since it was opened.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [
     allSessions,
     error,

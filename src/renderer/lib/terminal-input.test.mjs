@@ -3,13 +3,11 @@ import path from "node:path";
 import test from "node:test";
 import { importTestBundle } from "#test-bundle";
 
-const { TerminalInputQueue, pasteNeedsConfirmation, pastedText, terminalTitle } = await importTestBundle(
-  "terminal-input",
-  {
+const { TerminalInputQueue, pasteNeedsConfirmation, pastedText, terminalClipboardAction, terminalTitle } =
+  await importTestBundle("terminal-input", {
     entryPoints: [path.join(import.meta.dirname, "terminal-input.ts")],
     tsconfig: path.join(import.meta.dirname, "../../../tsconfig.renderer.json"),
-  },
-);
+  });
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 test("input is sent in order, one bounded call at a time", async () => {
@@ -60,4 +58,22 @@ test("pasted text cannot end a bracketed paste, and unprotected lines need confi
   assert.equal(pasteNeedsConfirmation("a\rb", false), true);
   assert.equal(pasteNeedsConfirmation("a\nb", true), false);
   assert.equal(pasteNeedsConfirmation("ls", false), false);
+});
+
+test("Ctrl+V pastes on Linux and Windows, and copy still needs a selection or Shift", () => {
+  const key = (value, extra = {}) => ({
+    key: value,
+    ctrlKey: true,
+    shiftKey: false,
+    altKey: false,
+    metaKey: false,
+    ...extra,
+  });
+  assert.equal(terminalClipboardAction(key("v"), "linux", false), "paste");
+  assert.equal(terminalClipboardAction(key("V", { shiftKey: true }), "win32", false), "paste");
+  assert.equal(terminalClipboardAction(key("c"), "linux", false), null);
+  assert.equal(terminalClipboardAction(key("c"), "linux", true), "copy");
+  assert.equal(terminalClipboardAction(key("c", { shiftKey: true }), "linux", false), "copy");
+  assert.equal(terminalClipboardAction(key("v"), "darwin", false), null);
+  assert.equal(terminalClipboardAction(key("v", { altKey: true }), "linux", false), null);
 });

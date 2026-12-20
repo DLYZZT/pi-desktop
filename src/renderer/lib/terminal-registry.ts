@@ -5,7 +5,13 @@ import "@xterm/xterm/css/xterm.css";
 import type { TerminalInfo, TerminalOutput } from "@contract/terminal";
 import { call, subscribe } from "./api-client";
 import { copyText } from "./clipboard";
-import { TerminalInputQueue, pasteNeedsConfirmation, pastedText, terminalTitle } from "./terminal-input";
+import {
+  TerminalInputQueue,
+  pasteNeedsConfirmation,
+  pastedText,
+  terminalClipboardAction,
+  terminalTitle,
+} from "./terminal-input";
 import { loadTerminalTabs, saveTerminalTabs } from "./terminal-tab-state";
 import { TerminalWriter } from "./terminal-output";
 import { createXterm } from "./xterm-setup";
@@ -152,6 +158,11 @@ class TerminalRegistry {
     this.views.get(terminalId)?.terminal.focus();
   }
 
+  /** Full-screen programs own F2; the normal shell buffer leaves it for renaming the tab. */
+  usingAlternateScreen(terminalId: string): boolean {
+    return this.views.get(terminalId)?.terminal.buffer.active.type === "alternate";
+  }
+
   private async restore(): Promise<void> {
     await Promise.all([
       subscribe("terminal.output", "*", (event) => this.handleOutput(event)),
@@ -246,6 +257,7 @@ class TerminalRegistry {
     });
     terminal.onTitleChange((title) => this.update(view, { title: terminalTitle(title) || info.shellName }));
 
+    let pasteGeneration = 0;
     const paste = (raw: string) => {
       const text = pastedText(raw);
       if (!text || !accepts()) return;
@@ -261,21 +273,26 @@ class TerminalRegistry {
       (event) => {
         event.preventDefault();
         event.stopPropagation();
+        // A keyboard paste may also raise this event. Prefer the event and ignore the later clipboard read.
+        pasteGeneration += 1;
         paste(event.clipboardData?.getData("text/plain") ?? "");
       },
       true,
     );
     terminal.attachCustomKeyEventHandler((event) => {
-      if (window.piBridge?.platform === "darwin" || !event.ctrlKey || event.altKey || event.metaKey) return true;
-      const key = event.key.toLowerCase();
-      const copy = key === "c" && (event.shiftKey || terminal.hasSelection());
-      if (!copy && !(key === "v" && event.shiftKey)) return true;
+      // Keep F2 out of the shell so the tab can be renamed. Full-screen programs still receive it.
+      if (event.key === "F2" && terminal.buffer.active.type !== "alternate") return false;
+      const action = terminalClipboardAction(event, window.piBridge?.platform, terminal.hasSelection());
+      if (!action) return true;
       event.preventDefault();
-      if (event.type !== "keydown") return false;
-      if (!copy) {
+      if (event.type !== "keydown" || event.repeat) return false;
+      if (action === "paste") {
+        const generation = ++pasteGeneration;
         void navigator.clipboard
           .readText()
-          .then(paste)
+          .then((text) => {
+            if (generation === pasteGeneration) paste(text);
+          })
           .catch(() => undefined);
       } else if (terminal.hasSelection()) {
         void copyText(terminal.getSelection()).catch(() => undefined);
