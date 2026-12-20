@@ -115,6 +115,7 @@ const linuxElectronArguments = process.platform === "linux" ? ["--disable-gpu"] 
 const isolatedEnv = {
   PATH: `${fixtureBin}:${process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin"}`,
   HOME: home,
+  SHELL: process.platform === "darwin" ? "/bin/zsh" : "/bin/bash",
   XDG_CONFIG_HOME: configHome,
   XDG_STATE_HOME: stateHome,
   PI_CODING_AGENT_DIR: agentDir,
