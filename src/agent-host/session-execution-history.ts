@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
-import type { ExtensionAPI, SessionManager, SessionMessageEntry } from "@earendil-works/pi-coding-agent";
+import type {
+  BoundaryContextPreview,
+  ExtensionAPI,
+  SessionManager,
+  SessionMessageEntry,
+} from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import type { ExecutionHistoryPage, ExecutionQuery, ToolExecutionRecord } from "../contract/executions";
 import { validateExecutionQuery } from "../contract/executions";
@@ -258,24 +263,37 @@ export class SessionExecutionHistory {
       },
     };
   }
-  private async executionSnapshot(messages: readonly { role: string; customType?: string; content?: unknown }[]) {
+  private async executionSnapshot(messages: BoundaryContextPreview["contextMessages"]) {
     const page = await this.query(
       { limit: 8 },
       getAgentSessionSource(this.manager) === "channel" ? "channel" : "local",
       true,
     );
     if (!page.records.length && !this.writeFailures.size) return;
-    const records = page.records.map(({ executionId, toolName, status, resourceRefs }) => ({
-      executionId,
-      toolName,
-      status,
-      resourceRefs,
-    }));
     const customType = "pi-desktop-execution-state";
-    const content = `Recorded tool execution states (historical observations): ${JSON.stringify(records)}. History complete: ${page.complete}. Persistence failures: ${JSON.stringify([...this.writeFailures.values()])}. Use tool_history_get for original results and verification before repeating interrupted effects.`;
-    const previous = messages.findLast((message) => message.role === "custom" && message.customType === customType);
-    if (previous?.content !== content) return { customType, content, display: false };
+    // Only consult the current projection. Compaction or a fork can remove an
+    // earlier observation even though its execution is still in the journal.
+    // Forked journals renumber sequences, but keep execution IDs.
+    const stateKey = (record: ToolExecutionRecord) => `${record.executionId}:${record.status}`;
+    const unseen = new Set(page.records.map(stateKey));
+    for (let i = messages.length - 1; i >= 0 && unseen.size; i--) {
+      const message = messages[i];
+      if (message.role !== "custom" || message.customType !== customType) continue;
+      const states = (message.details as { states?: unknown } | undefined)?.states;
+      if (Array.isArray(states)) for (const key of states) unseen.delete(key);
+    }
+    const records = page.records
+      .filter((record) => unseen.has(stateKey(record)))
+      .map(({ executionId, toolName, status, resourceRefs }) => ({ executionId, toolName, status, resourceRefs }));
+    if (!records.length && !this.writeFailures.size) return;
+    return {
+      customType,
+      details: { states: [...unseen] },
+      content: `Recorded tool execution states (historical observations): ${JSON.stringify(records)}. History complete: ${page.complete}. Persistence failures: ${JSON.stringify([...this.writeFailures.values()])}. Use tool_history_get for original results and verification before repeating interrupted effects.`,
+      display: false,
+    };
   }
+
   extension() {
     return {
       name: "pi-desktop-execution-history",

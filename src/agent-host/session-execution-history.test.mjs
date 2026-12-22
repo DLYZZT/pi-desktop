@@ -212,6 +212,12 @@ test("execution observations stay in the model prefix across tool calls", async 
       .filter((entry) => entry.type === "custom_message" && entry.customType === "pi-desktop-execution-state");
   assert.equal(snapshots().length, 2);
   assert.ok(snapshots().every((entry) => entry.display === false));
+  const records = (await f.history.query()).records;
+  for (const record of records) {
+    const expected = record.rootToolCallId === "call-1" ? 0 : 1;
+    assert.ok(snapshots()[expected].content.includes(record.executionId));
+    assert.ok(!snapshots()[1 - expected].content.includes(record.executionId));
+  }
   await f.session.prompt("Continue", { source: "rpc" });
   assert.equal(snapshots().length, 2);
 });
@@ -287,6 +293,7 @@ test("a reopened and compacted SDK session discovers original child results thro
   };
   await session.prompt("Recover the previous output without executing it again", { source: "rpc" });
   assert.ok(session.getActiveToolNames().includes("tool_history_get"));
+  assert.ok(JSON.stringify(requests[0].messages).includes("Recorded tool execution states"));
   assert.match(JSON.stringify(requests[1].messages), /STRUCTURED_ORIGINAL_PRIVATE_ORIGINAL/);
   assert.equal(f.executed, 1);
   const lookup = JSON.parse((await history.tool().execute("summary", {})).content[0].text);
