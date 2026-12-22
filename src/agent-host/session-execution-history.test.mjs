@@ -188,6 +188,40 @@ test("SDK nested results and original canonical history survive reopening withou
   assert.ok(event.result.structuredContent);
 });
 
+test("execution observations stay in the model prefix across tool calls", async (t) => {
+  const f = await fixture(t);
+  const requests = [];
+  f.session.agent.streamFunction = (model, context) => {
+    requests.push(structuredClone(context.messages));
+    const i = requests.length;
+    return i <= 2
+      ? assistant(
+          model,
+          [{ type: "toolCall", id: `call-${i}`, name: "caller", arguments: { text: String(i) } }],
+          "toolUse",
+        )
+      : assistant(model, [{ type: "text", text: "done" }], "stop");
+  };
+  await f.session.prompt("Run the fixture twice", { source: "rpc" });
+  assert.equal(requests.length, 3);
+  assert.match(JSON.stringify(requests[1]), /Recorded tool execution states/);
+  assert.deepEqual(requests[2].slice(0, requests[1].length), requests[1]);
+  const snapshots = () =>
+    f.manager
+      .getBranch()
+      .filter((entry) => entry.type === "custom_message" && entry.customType === "pi-desktop-execution-state");
+  assert.equal(snapshots().length, 2);
+  assert.ok(snapshots().every((entry) => entry.display === false));
+  const records = (await f.history.query()).records;
+  for (const record of records) {
+    const expected = record.rootToolCallId === "call-1" ? 0 : 1;
+    assert.ok(snapshots()[expected].content.includes(record.executionId));
+    assert.ok(!snapshots()[1 - expected].content.includes(record.executionId));
+  }
+  await f.session.prompt("Continue", { source: "rpc" });
+  assert.equal(snapshots().length, 2);
+});
+
 test("a parent failure preserves the independently successful nested execution", async (t) => {
   const f = await fixture(t, true);
   await f.session.prompt("Use the fixture", { source: "rpc" });
@@ -259,6 +293,7 @@ test("a reopened and compacted SDK session discovers original child results thro
   };
   await session.prompt("Recover the previous output without executing it again", { source: "rpc" });
   assert.ok(session.getActiveToolNames().includes("tool_history_get"));
+  assert.ok(JSON.stringify(requests[0].messages).includes("Recorded tool execution states"));
   assert.match(JSON.stringify(requests[1].messages), /STRUCTURED_ORIGINAL_PRIVATE_ORIGINAL/);
   assert.equal(f.executed, 1);
   const lookup = JSON.parse((await history.tool().execute("summary", {})).content[0].text);

@@ -55,12 +55,17 @@ function summarizeProcessTools(
   return { toolCallCount: count, readWarnings: [...readWarnings] };
 }
 
+function isExecutionSnapshot(message: AgentMessage): boolean {
+  return message.role === "custom" && message.customType === "pi-desktop-execution-state";
+}
+
 function hasDisplayableProcessMessage(message: AgentMessage): boolean {
   if (message.role === "assistant") {
     return getDisplayableAssistantBlocks(message as AssistantMessage).length > 0;
   }
   return (
     message.role === "custom" &&
+    !isExecutionSnapshot(message) &&
     !(message.customType === "pi-desktop-transcript-notice" && message.transcriptNotices?.length)
   );
 }
@@ -219,6 +224,7 @@ export const SessionMessageList = memo(function SessionMessageList({
     } = {},
   ): ReactNode => {
     let msg = options.messageOverride ?? messages[idx];
+    if (isExecutionSnapshot(msg)) return null;
     if (idx === failedAttempt && msg.role === "assistant")
       msg = withAssistantBlocks(msg, msg.content, { omitFailure: true });
     if (msg.role === "custom" && msg.customType === "pi-desktop-transcript-notice" && msg.transcriptNotices?.length)
