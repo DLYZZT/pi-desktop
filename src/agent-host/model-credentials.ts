@@ -120,7 +120,9 @@ export function beginModelCredentialShutdown(): void {
 export async function settleModelCredentials(): Promise<void> {
   await Promise.all([...stores.values()].map((store) => store.settled()));
 }
-export function createDesktopModelRuntime(
+import { protectModelRuntime } from "./runtime-safety";
+
+export async function createDesktopModelRuntime(
   options: NonNullable<Parameters<typeof ModelRuntime.create>[0]> = {},
 ): Promise<ModelRuntime> {
   if (stopping) return Promise.reject(new Error("Model runtime is shutting down"));
@@ -134,5 +136,21 @@ export function createDesktopModelRuntime(
     }
     credentials = store;
   }
-  return ModelRuntime.create({ ...options, credentials });
+  const runtime = await ModelRuntime.create({ ...options, credentials, refreshOnCreate: false });
+  try {
+    protectModelRuntime(runtime);
+    if (options.refreshOnCreate !== false) {
+      const timeout =
+        options.allowModelNetwork && options.modelRefreshTimeoutMs !== undefined
+          ? AbortSignal.timeout(options.modelRefreshTimeoutMs)
+          : undefined;
+      const signal =
+        timeout && options.signal ? AbortSignal.any([timeout, options.signal]) : (timeout ?? options.signal);
+      await runtime.refresh({ allowNetwork: options.allowModelNetwork === true, signal });
+    }
+    return runtime;
+  } catch (error) {
+    await runtime.dispose();
+    throw error;
+  }
 }

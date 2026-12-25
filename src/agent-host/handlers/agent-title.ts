@@ -35,7 +35,7 @@ const AUTO_TITLE_SYSTEM_PROMPT =
 type TitleSessionServices = Awaited<ReturnType<typeof createAgentSessionServices>>;
 
 type TitleModelServices = Pick<TitleSessionServices, "modelRuntime" | "settingsManager"> &
-  Partial<Pick<TitleSessionServices, "azureUpgrade">>;
+  Partial<Pick<TitleSessionServices, "azureUpgrade" | "releaseRuntime">>;
 
 async function resolveTitleModel(
   services: TitleModelServices,
@@ -101,8 +101,12 @@ export async function generateSessionTitleWithFallback(
 ): Promise<string> {
   try {
     const services = await createServices();
-    const generated = await generateSessionTitle(services, message, provider, modelId);
-    return generated ?? makeFallbackTitle(message);
+    try {
+      const generated = await generateSessionTitle(services, message, provider, modelId);
+      return generated ?? makeFallbackTitle(message);
+    } finally {
+      await services.releaseRuntime?.();
+    }
   } catch {
     // Service creation can fail before a model request starts (for example,
     // while loading project resources). The local fallback must still apply.

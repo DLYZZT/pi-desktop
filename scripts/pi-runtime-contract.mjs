@@ -65,6 +65,12 @@ export function validatePiRuntimeAssets({ graph, readPackage, exists }) {
     // models-config-validation reads the published schema for every supported SDK version.
     if (manifest.name === "@earendil-works/pi-coding-agent") {
       required.add(`${root}/schemas/models.schema.json`);
+      if (semver.gte(manifest.version, "1.11.0")) {
+        required.add(`${root}/dist/core/radius.js`);
+        required.add(`${root}/dist/core/tools/path-utils.js`);
+        required.add(`${root}/dist/core/billing.js`);
+        required.add(`${root}/dist/core/provider-composer.js`);
+      }
       if (semver.gte(manifest.version, "1.8.0")) {
         required.add(`${root}/schemas/mcp.schema.json`);
         required.add(`${root}/dist/extensions/llama/provider.js`);

@@ -262,6 +262,16 @@ function verifyWindowsManagedProcessHelper(resources, toolTarget, executeHelper,
 function verifyPiRuntimeAssets(resources, platform, arch) {
   const asarPath = path.join(resources, "app.asar");
   const entries = new Set(listPackage(asarPath).map((entry) => entry.replace(/^[/\\]+/u, "").replaceAll("\\", "/")));
+  // Inspect the actual archive: inherited FileSets can create more than one root matcher.
+  const allowedRoots = new Set(["LICENSE", "package.json", "node_modules", "out", "build"]);
+  for (const entry of entries) {
+    const rootName = entry.split("/")[0];
+    if (
+      !allowedRoots.has(rootName) ||
+      (rootName === "build" && !["build", "build/icon.png", "build/entitlements.mac.plist"].includes(entry))
+    )
+      throw new Error(`Unexpected project file in application archive: ${entry}`);
+  }
   const readPackage = (entry) => JSON.parse(extractAsarFile(asarPath, entry).toString("utf8"));
   const exists = (entry) => entries.has(entry);
   const graph = validatePiPackageGraph({

@@ -126,6 +126,20 @@ export function RoutingSettings({ cwd, onChanged }: { cwd?: string | null; onCha
     onChanged,
   );
   const { config } = settings;
+  const missingRoute =
+    config?.enabled &&
+    [config.fast, config.strong, ...(config.strategy === "classifier" ? [config.classifier] : [])].some(
+      (ref, i) =>
+        !ref ||
+        !models.some(
+          (m) =>
+            m.provider === ref.provider &&
+            m.modelId === ref.modelId &&
+            m.type === (i === 2 ? "classifier" : "chat") &&
+            m.available &&
+            !m.virtual,
+        ),
+    );
   const retiredRoute =
     [config?.fast, config?.strong].some((ref) => ref?.provider === "radius" && ref.modelId === "balanced") &&
     !models.some((m) => m.type === "chat" && m.provider === "radius" && m.modelId === "balanced");
@@ -168,6 +182,14 @@ export function RoutingSettings({ cwd, onChanged }: { cwd?: string | null; onCha
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <SectionTitle>{t("modelAutoRouting", "Auto routing")}</SectionTitle>
+      {missingRoute && !retiredRoute && (
+        <p role="alert" style={mutedHintStyle}>
+          {t(
+            "modelRouteUnavailable",
+            "An Auto routing model is unavailable. Check all routing targets before sending.",
+          )}
+        </p>
+      )}
       {retiredRoute && (
         <p role="alert" style={mutedHintStyle}>
           {t("radiusRoutingRetired", "Radius retired balanced. Select a replacement for each affected route and save.")}

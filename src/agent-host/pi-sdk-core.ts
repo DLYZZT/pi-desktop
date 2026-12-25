@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import type { ModelRuntime, ResolveModelScopeResult, ScopedModel } from "@earendil-works/pi-coding-agent";
+import type { ModelRuntime, ResolveModelScopeResult } from "@earendil-works/pi-coding-agent";
 import type { AssistantMessage, SessionEntry } from "../shared/types";
 
 // These helpers are shipped with the pinned SDK but are not root exports. Resolve from the
@@ -15,12 +15,8 @@ export const { createLlamaProvider } = sdkModule("./extensions/llama/provider.js
 };
 
 type ChatModel = NonNullable<ReturnType<ModelRuntime["getModel"]>>;
-export const { findInitialModel, resolveModelScopeFromModels } = sdkModule("./core/model-resolver.js") as {
-  findInitialModel(options: {
-    scopedModels: ScopedModel[];
-    isContinuing: boolean;
-    modelRuntime: ModelRuntime;
-  }): Promise<{ model?: ChatModel }>;
+export const { defaultModelPerProvider, resolveModelScopeFromModels } = sdkModule("./core/model-resolver.js") as {
+  defaultModelPerProvider: Readonly<Record<string, string>>;
   resolveModelScopeFromModels(patterns: string[], models: readonly ChatModel[]): ResolveModelScopeResult;
 };
 
@@ -42,4 +38,19 @@ export const { collectCacheMisses, detectCacheMiss } = sdkModule("./core/cache-s
 export const { resolveConfigValue, clearConfigValueCacheEntry } = sdkModule("./core/resolve-config-value.js") as {
   resolveConfigValue(config: string, env?: Record<string, string>): string | undefined;
   clearConfigValueCacheEntry(config: string): void;
+};
+
+export const { getRadiusCreditPool } = sdkModule("./core/radius.js") as {
+  getRadiusCreditPool(session: object, model: ChatModel): "plan" | "payg" | undefined;
+};
+
+// Pi 1.11's pure provider composer eagerly checks model definitions. Its
+// config view only needs getProvider; no auth store or transport is involved.
+export const { composeModelProvider } = sdkModule("./core/provider-composer.js") as {
+  composeModelProvider(
+    id: string,
+    base: NativeProvider | undefined,
+    config: { getProvider: (id: string) => Record<string, unknown> | undefined },
+    extension: undefined,
+  ): NativeProvider;
 };

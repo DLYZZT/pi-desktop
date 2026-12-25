@@ -60,6 +60,10 @@ const offline = {
 for (const scenario of ["default", "branch", "stale", "custom", "new"])
   test("Radius selection with " + scenario, async (t) => {
     const root = rootFor(t);
+    // allowModelNetwork controls creation only. Never let the SDK send fixture credentials.
+    t.mock.method(globalThis, "fetch", async () => {
+      throw new Error("offline fixture");
+    });
     const runtime = await ModelRuntime.create({ credentials: offline, modelsPath: null, allowModelNetwork: false });
     const current = runtime.getModel("radius", replacement.modelId);
     assert.ok(current);

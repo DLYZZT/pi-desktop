@@ -29,7 +29,8 @@ export function ManagedModelsControl({
   const picker = useModelPicker(providerModels, query);
   const visibleModels = picker.groups[0]?.options ?? [];
   const enabledCount = preferences
-    ? providerModels.filter((model) => isModelEnabled(model, preferences.enabledModels)).length
+    ? providerModels.filter((model) => isModelEnabled(model, preferences.enabledModels, preferences.enabledMatches))
+        .length
     : 0;
 
   return (
@@ -78,7 +79,15 @@ export function ManagedModelsControl({
               type="button"
               disabled={saving || enabledCount === providerModels.length}
               onClick={() =>
-                void onChange(setProviderModelsEnabled(preferences.models, preferences.enabledModels, providerId, true))
+                void onChange(
+                  setProviderModelsEnabled(
+                    preferences.models,
+                    preferences.enabledModels,
+                    providerId,
+                    true,
+                    preferences.enabledMatches,
+                  ),
+                )
               }
               style={{
                 padding: "4px 9px",
@@ -97,7 +106,13 @@ export function ManagedModelsControl({
               disabled={saving || enabledCount === 0}
               onClick={() =>
                 void onChange(
-                  setProviderModelsEnabled(preferences.models, preferences.enabledModels, providerId, false),
+                  setProviderModelsEnabled(
+                    preferences.models,
+                    preferences.enabledModels,
+                    providerId,
+                    false,
+                    preferences.enabledMatches,
+                  ),
                 )
               }
               style={{
@@ -126,7 +141,7 @@ export function ManagedModelsControl({
             }}
           >
             {visibleModels.map((model, index) => {
-              const enabled = isModelEnabled(model, preferences.enabledModels);
+              const enabled = isModelEnabled(model, preferences.enabledModels, preferences.enabledMatches);
               return (
                 <div
                   key={model.id}
@@ -159,6 +174,7 @@ export function ManagedModelsControl({
                             preferences.enabledModels,
                             model,
                             event.target.checked,
+                            preferences.enabledMatches,
                           ),
                         )
                       }

@@ -6,7 +6,13 @@ import { useComposerSubmission, type ComposerActions } from "@/hooks/useComposer
 import React, { useRef, useState, useCallback, useEffect, useImperativeHandle, forwardRef, KeyboardEvent } from "react";
 import { scaledChatFont } from "@/lib/chat-appearance";
 import type { CompactResultInfo, QueuedMessages, SlashCommandInfo } from "@/hooks/useAgentSession";
-import { buildAtInsertText, extractAtQuery, type AtQueryMatch, type FileIndexEntry } from "@/lib/file-fuzzy";
+import {
+  buildAtInsertText,
+  activePathQuery,
+  type DirectoryCompletion,
+  type AtQueryMatch,
+  type FileIndexEntry,
+} from "@/lib/file-fuzzy";
 import { useFileSuggestions } from "@/hooks/useFileSuggestions";
 import { FolderIcon, getFileIcon } from "./FileIcons";
 import { useIsMobile } from "@/hooks/useIsMobile";
@@ -199,7 +205,11 @@ const ChatInputComponent = forwardRef<ChatInputHandle, Props>(function ChatInput
   const slashCommandsRequestedRef = useRef(false);
   const slashItemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const atItemRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const resetAtQuery = useCallback(() => setAtQuery(null), []);
+  const directoryCompletion = useRef<DirectoryCompletion | undefined>(undefined);
+  const resetAtQuery = useCallback(() => {
+    directoryCompletion.current = undefined;
+    setAtQuery(null);
+  }, []);
   const draft = useComposerDraft({ draftKey, draftPromotionFrom, cwd, onReplace: resetAtQuery });
   const {
     value,
@@ -232,12 +242,12 @@ const ChatInputComponent = forwardRef<ChatInputHandle, Props>(function ChatInput
   const clearInput = useCallback(() => {
     clearDraft();
     onEditorDraftChange?.({ text: "", start: 0, end: 0 });
-    setAtQuery(null);
+    resetAtQuery();
     if (textareaRef.current) {
       textareaRef.current.value = "";
       textareaRef.current.style.height = "auto";
     }
-  }, [clearDraft, onEditorDraftChange]);
+  }, [clearDraft, onEditorDraftChange, resetAtQuery]);
 
   const { handleSend, sendQueued } = useComposerSubmission({
     draft,
@@ -255,7 +265,7 @@ const ChatInputComponent = forwardRef<ChatInputHandle, Props>(function ChatInput
     getEditorDraft,
     applyEditorDraft(snapshot) {
       setValue(snapshot.text);
-      setAtQuery(null);
+      resetAtQuery();
       const ta = textareaRef.current;
       if (ta) {
         // Back-to-back extension edits can arrive before React commits the controlled value.
@@ -274,7 +284,7 @@ const ChatInputComponent = forwardRef<ChatInputHandle, Props>(function ChatInput
       // the user already typed, separated by a blank line.
       const combined = [text, current].filter((t) => t.trim()).join("\n\n");
       setValue(combined);
-      setAtQuery(null);
+      resetAtQuery();
       requestAnimationFrame(() => {
         if (!ta) return;
         ta.focus();
@@ -296,7 +306,7 @@ const ChatInputComponent = forwardRef<ChatInputHandle, Props>(function ChatInput
       const sep = before.length > 0 && !before.endsWith(" ") ? " " : "";
       const newVal = before + sep + text + after;
       setValue(newVal);
-      setAtQuery(null);
+      resetAtQuery();
       requestAnimationFrame(() => {
         if (!ta) return;
         const pos = start + sep.length + text.length;
@@ -366,13 +376,21 @@ const ChatInputComponent = forwardRef<ChatInputHandle, Props>(function ChatInput
   const updateAtQuery = useCallback(
     (text: string, cursor: number | null) => {
       if (!cwd) {
-        setAtQuery(null);
+        resetAtQuery();
         return;
       }
       const pos = cursor ?? text.length;
-      setAtQuery(extractAtQuery(text.slice(0, pos)));
+      const fragment = text.slice(0, pos);
+      const next = activePathQuery(fragment, directoryCompletion.current);
+      if (
+        !next ||
+        (directoryCompletion.current &&
+          !fragment.startsWith(directoryCompletion.current.before + directoryCompletion.current.prefix))
+      )
+        directoryCompletion.current = undefined;
+      setAtQuery(next);
     },
-    [cwd],
+    [cwd, resetAtQuery],
   );
 
   const { tokenKey: atTokenKey, state: activeSuggestionState, matches: atMatches } = useFileSuggestions(cwd, atQuery);
@@ -393,6 +411,15 @@ const ChatInputComponent = forwardRef<ChatInputHandle, Props>(function ChatInput
       if (!atQuery) return;
       const ta = textareaRef.current;
       const cursor = ta?.selectionStart ?? value.length;
+      const current = activePathQuery(value.slice(0, cursor), directoryCompletion.current);
+      if (
+        (ta && ta.value !== value) ||
+        !current ||
+        current.start !== atQuery.start ||
+        current.query !== atQuery.query ||
+        current.quoted !== atQuery.quoted
+      )
+        return;
       const before = value.slice(0, atQuery.start);
       let after = value.slice(cursor);
       // Completing inside a quoted token (@"my dir/… with the caret before the
@@ -408,7 +435,10 @@ const ChatInputComponent = forwardRef<ChatInputHandle, Props>(function ChatInput
       // setValue alone does not fire onChange — re-derive the token here. Files
       // end with a space (token closes, menu hides); directories end with "/"
       // before the caret (token stays open for drill-down into the directory).
-      setAtQuery(extractAtQuery(newValue.slice(0, newPos)));
+      directoryCompletion.current = entry.isDir
+        ? { before, prefix: insert.text.slice(0, insert.cursorOffset), quoted: insert.text.startsWith('"') }
+        : undefined;
+      setAtQuery(activePathQuery(newValue.slice(0, newPos), directoryCompletion.current));
       requestAnimationFrame(() => {
         const el = textareaRef.current;
         if (!el) return;
@@ -649,12 +679,11 @@ const ChatInputComponent = forwardRef<ChatInputHandle, Props>(function ChatInput
   const compactSavedTokens = compactResult
     ? Math.max(0, compactResult.tokensBefore - compactResult.estimatedTokensAfter)
     : 0;
-  const compactVerb =
-    compactResult?.reason && compactResult.reason !== "manual"
-      ? `${compactResult.reason[0].toUpperCase()}${compactResult.reason.slice(1)} compacted`
-      : "Compacted";
   const compactResultText = compactResult
-    ? `${compactVerb} ${formatTokenCount(compactResult.tokensBefore)} -> ${formatTokenCount(compactResult.estimatedTokensAfter)} tokens (${formatTokenCount(compactSavedTokens)} saved)`
+    ? t("modelCompactionResult", "Compacted {before} → {after} tokens ({saved} saved)")
+        .replace("{before}", formatTokenCount(compactResult.tokensBefore))
+        .replace("{after}", formatTokenCount(compactResult.estimatedTokensAfter))
+        .replace("{saved}", formatTokenCount(compactSavedTokens))
     : null;
   return (
     <div

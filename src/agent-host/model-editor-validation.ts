@@ -37,8 +37,8 @@ export function validateModelEditorConfig(config: Record<string, unknown>): void
         throw new RpcError({ code: "BAD_REQUEST", message: "models must be an array" });
       for (const model of provider.models) modelParameters(model);
     }
-    if (provider.modelOverrides !== undefined)
-      for (const override of Object.values(object(provider.modelOverrides, "modelOverrides")))
-        modelParameters(override);
+    for (const name of ["modelOverrides", "imageModelOverrides", "classifierModelOverrides"])
+      if (provider[name] !== undefined)
+        for (const override of Object.values(object(provider[name], name))) modelParameters(override);
   }
 }

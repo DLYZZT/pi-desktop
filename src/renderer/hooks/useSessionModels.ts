@@ -39,6 +39,7 @@ export function useSessionModels({ isNew, cwd, refreshKey, addNotice }: SessionM
   const modelListRequestGateRef = useRef(new LatestRequestGate());
   const modelListSizeRef = useRef(0);
   const warnedDefault = useRef(false);
+  const lastNotice = useRef("");
   const explicitSelection = useRef(false);
   useEffect(() => {
     explicitSelection.current = newSessionModel !== null;
@@ -73,6 +74,16 @@ export function useSessionModels({ isNew, cwd, refreshKey, addNotice }: SessionM
           });
         }
         warnedDefault.current = !!d.retiredRadiusDefault;
+        const notice = d.selectionNotice;
+        const key = notice ? JSON.stringify(notice) : "";
+        if (
+          !explicitSelection.current &&
+          notice?.requiresChoice &&
+          !d.retiredRadiusDefault &&
+          lastNotice.current !== key
+        )
+          addNotice({ type: "warning", message: modelSelectionNoticeText(notice, t) });
+        lastNotice.current = key;
         const match = d.defaultModel
           ? nextList.find((m) => m.id === d.defaultModel?.modelId && m.provider === d.defaultModel?.provider)
           : undefined;
@@ -130,6 +141,11 @@ export function useSessionModels({ isNew, cwd, refreshKey, addNotice }: SessionM
       if (modelRefreshRequestRef.current !== requestId || !modelListRequestGateRef.current.isCurrent(generation))
         return;
       applyModelsResult(result);
+      if (result.catalog?.warnings.some((w) => w.provider === "radius" || w.provider === "*"))
+        addNotice({
+          type: "warning",
+          message: t("modelRefreshPartial", "Some providers could not refresh. Check your credentials and try again."),
+        });
     } catch (e) {
       if (modelRefreshRequestRef.current !== requestId || !modelListRequestGateRef.current.isCurrent(generation))
         return;

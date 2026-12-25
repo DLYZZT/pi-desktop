@@ -8,12 +8,16 @@ export class SessionModelConfig {
   private revision = -1;
   private pending?: Promise<void>;
 
-  async sync(inner: AgentSessionLike, selection: SessionModelSelection): Promise<void> {
+  async sync(
+    inner: AgentSessionLike,
+    selection: SessionModelSelection,
+    purpose: "user" | "direct" = "user",
+  ): Promise<void> {
     const revision = getModelConfigRevision();
     if (this.revision === revision) return;
     if (this.pending) {
       await this.pending;
-      return this.sync(inner, selection);
+      return this.sync(inner, selection, purpose);
     }
     if (!inner.model || !inner.modelRuntime.refresh) {
       this.revision = revision;
@@ -23,9 +27,10 @@ export class SessionModelConfig {
       throw new Error("Wait for the current turn before applying updated model settings");
     const current = inner.model;
     this.pending = (async () => {
-      selection.assertReady(inner);
+      selection.assertReady(inner, purpose);
       await inner.modelRuntime.refresh!({ allowNetwork: false });
-      selection.assertReady(inner);
+      selection.catalogRefreshed(revision);
+      selection.assertReady(inner, purpose);
       // An explicit model switch that completed while refreshing takes precedence.
       if (inner.model !== current) return;
       const provider = selection.resolveProvider(current.provider, current.id, inner.sessionManager);

@@ -58,9 +58,28 @@ export function searchToolRuntimeFromContext(context: ToolExecutionContext): Sea
   };
 }
 
-function resolveSearchPath(cwd: string, requested: string | undefined): string {
-  const value = requested?.trim() || ".";
-  return path.isAbsolute(value) ? path.normalize(value) : path.resolve(cwd, value);
+// Pinned SDK spelling candidates preserve the given path and never vary the cwd.
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+const { readCandidates } = createRequire(import.meta.url)(
+  fileURLToPath(new URL("./core/tools/path-utils.js", import.meta.resolve("@earendil-works/pi-coding-agent"))),
+) as { readCandidates(input: string, cwd: string): { absolutePath: string }[] };
+async function entryExists(filename: string) {
+  try {
+    await fs.lstat(filename);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+}
+async function resolveSearchPath(cwd: string, requested?: string, signal?: AbortSignal) {
+  const candidates = readCandidates(requested || ".", cwd);
+  for (const { absolutePath } of candidates) {
+    signal?.throwIfAborted();
+    if (await entryExists(absolutePath)) return absolutePath;
+  }
+  throw new Error("Path not found: " + (requested || "."));
 }
 
 async function pathExists(value: string): Promise<boolean> {
@@ -206,7 +225,7 @@ export function createDesktopSearchToolDefinitions(
 ): [ReturnType<typeof createGrepToolDefinition>, ReturnType<typeof createFindToolDefinition>] {
   const grep = createGrepToolDefinition(cwd);
   grep.execute = async (_toolCallId, input, signal) => {
-    const searchPath = resolveSearchPath(cwd, input.path);
+    const searchPath = await resolveSearchPath(cwd, input.path, signal);
     let directory: boolean;
     try {
       directory = (await fs.stat(searchPath)).isDirectory();
@@ -255,7 +274,7 @@ export function createDesktopSearchToolDefinitions(
   find.execute = (id, input, signal, onUpdate, ctx) =>
     createFindToolDefinition(cwd, {
       operations: {
-        exists: pathExists,
+        exists: entryExists,
         async glob(pattern, searchPath, { limit }) {
           return findWithToolchain(
             pattern,

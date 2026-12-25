@@ -1,9 +1,11 @@
+import { observeBilling } from "./session-billing";
 import { forkMessageSession } from "./session-fork-storage";
 import { ExtensionDialogs, type DialogBody } from "./extension-dialogs";
 import { needsTranscriptRefresh } from "./transcript-notices";
 import { applyLiveNoticeSettings } from "./transcript-settings";
 import { disposeSdkSession } from "./session-dispose";
-import { implicitSessionModel } from "./new-session-default";
+import { RpcError } from "../contract/types";
+import { assertProviderReady } from "./runtime-safety";
 import { retiredRadiusSelection, radiusSelectionError, radiusAvailable } from "./radius-retirement";
 import { SessionResourceReload } from "./session-resource-reload";
 import { SessionModelConfig } from "./session-model-config";
@@ -155,6 +157,7 @@ export class AgentSessionWrapper {
   private mayHavePendingRestoredTools = true;
   refreshToolchain?: () => Promise<void>;
   private readonly resourceReload = new SessionResourceReload();
+  private readonly billing?: ReturnType<typeof observeBilling>;
   private readonly modelConfig = new SessionModelConfig();
 
   constructor(
@@ -168,9 +171,13 @@ export class AgentSessionWrapper {
     private readonly disposeMcp?: () => Promise<void>,
     readonly modelSelection = new SessionModelSelection(),
     private readonly stopTiming: SessionStopTiming = DEFAULT_SESSION_STOP_TIMING,
+    private readonly releaseRuntime?: () => Promise<void>,
   ) {
     this.inner = inner;
-    if (inner instanceof AgentSession) installToolCancellation(inner, stopTiming);
+    if (inner instanceof AgentSession) {
+      installToolCancellation(inner, stopTiming);
+      this.billing = observeBilling(inner, (billing) => this.emit({ type: "billing_changed", billing }));
+    }
     this.toolPolicy?.setResourceReady(() => this.resourceReload.executionReady());
     this.requestedToolNames = requestedToolNames
       ? filterDesktopToolNames(requestedToolNames, process.platform)
@@ -456,12 +463,12 @@ export class AgentSessionWrapper {
     return run;
   }
 
-  private async prepareModelTurn(syncConfig = true): Promise<void> {
+  private async prepareModelTurn(syncConfig = true, purpose: "user" | "direct" = "user"): Promise<void> {
     const cwd = this.sessionFile ? this.cwd || this.inner.sessionManager.getCwd() : undefined;
     if (cwd !== undefined) assertSessionWorkingDirectory(cwd);
-    if (syncConfig) await this.modelConfig.sync(this.inner, this.modelSelection);
+    if (syncConfig) await this.modelConfig.sync(this.inner, this.modelSelection, purpose);
     if (syncConfig && cwd !== undefined) assertSessionWorkingDirectory(cwd);
-    this.modelSelection.assertReady(this.inner);
+    this.modelSelection.assertReady(this.inner, purpose);
   }
 
   async runExternalTurn(params: {
@@ -549,7 +556,7 @@ export class AgentSessionWrapper {
   async runExternalCommand(params: { command: ExternalSessionCommand; customInstructions?: string }): Promise<void> {
     await this.enqueueTurn(async () => {
       if (params.command === "compact") {
-        await this.prepareModelTurn();
+        await this.prepareModelTurn(true, "direct");
         await this.inner.compact(params.customInstructions);
         return;
       }
@@ -603,7 +610,8 @@ export class AgentSessionWrapper {
     const type = command.type as string;
     if (this.shouldWaitForExtensions(type)) await this.waitForExtensionsBound();
     if (this.forceEmptySystemPrompt && this.shouldWaitForExtensions(type)) this.syncDesktopToolActivation();
-    if (["prompt", "steer", "follow_up", "compact"].includes(type)) this.modelSelection.assertReady(this.inner);
+    if (["prompt", "steer", "follow_up", "compact"].includes(type))
+      this.modelSelection.assertReady(this.inner, type === "compact" ? "direct" : "user");
 
     switch (type) {
       case "prompt": {
@@ -631,6 +639,7 @@ export class AgentSessionWrapper {
           .catch((error) => {
             this.emit({
               type: "prompt_error",
+              ...(error instanceof RpcError ? { errorCode: error.code } : {}),
               clientRunId,
               ...(this.agentSettled ? { aborted: this.agentSettled.aborted } : {}),
               errorMessage: error instanceof Error ? error.message : String(error),
@@ -666,6 +675,7 @@ export class AgentSessionWrapper {
           pendingDialogs: this.dialogs.snapshot(),
           ...(this.editor.pending && { pendingEditorEdit: this.editor.pending }),
           model: model ? { id: model.id, provider: model.provider } : undefined,
+          billing: this.billing?.snapshot() ?? null,
           modelSelectionNotice: this.modelSelection.snapshot(this.inner),
           messageCount: 0,
           pendingMessageCount: this.inner.pendingMessageCount,
@@ -692,11 +702,13 @@ export class AgentSessionWrapper {
           await this.reloadSessionResources();
         }
         await this.inner.modelRuntime.refresh?.({ allowNetwork: false });
+        assertProviderReady(this.inner.modelRuntime, provider);
         const model = this.inner.modelRuntime.getModel(provider, modelId);
         if (retiredRadiusSelection({ provider, modelId }, () => model))
           throw radiusSelectionError(radiusAvailable(this.inner.modelRuntime.getAvailableSnapshot?.() ?? []));
         if (!model) throw new Error(`Model not found: ${provider}/${modelId}`);
         await this.inner.setModel(model);
+        this.billing?.clear();
         this.modelSelection.selected(model);
         return { id: model.id, provider: model.provider };
       }
@@ -749,7 +761,7 @@ export class AgentSessionWrapper {
       case "compact": {
         const result = await this.withFinalRunningNotification(() =>
           this.enqueueTurn(async () => {
-            await this.prepareModelTurn();
+            await this.prepareModelTurn(true, "direct");
             return this.inner.compact(command.customInstructions as string | undefined);
           }),
         );
@@ -890,6 +902,7 @@ export class AgentSessionWrapper {
       options,
       this.disposeMcp,
       this.executionHistory && (() => this.executionHistory!.flush()),
+      this.releaseRuntime,
     );
     return this.disposePromise;
   }
@@ -901,6 +914,7 @@ export class AgentSessionWrapper {
   destroy(): void {
     if (!this._alive) return;
     this._alive = false;
+    this.billing?.dispose();
     browserAgentRuntime.clearSession(this.sessionId);
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.unsubscribe?.();
@@ -1396,6 +1410,7 @@ export async function startRpcSession(
   cwd: string,
   toolNames?: string[],
   editorDraft?: EditorDraft,
+  explicit?: { provider: string; modelId: string },
 ): Promise<{ session: AgentSessionWrapper; realSessionId: string }> {
   if (toolNames !== undefined) validateDesktopToolNames(toolNames, process.platform);
   if (sessionsClosing) throw new Error("Agent Host is shutting down");
@@ -1454,64 +1469,65 @@ export async function startRpcSession(
       },
       { project: true, sessionManager },
     );
-    const desktopTools = await createDesktopSessionTools(
-      cwd,
-      sessionManager,
-      services.settingsManager,
-      executionHistory,
-      { shell },
-    );
-    const model =
-      modelSelection.prepare(services, sessionManager) ??
-      (!sessionFile &&
-      !(services.settingsManager.getDefaultProvider() && services.settingsManager.getDefaultModel()) &&
-      services.settingsManager.getEnabledModels()?.length
-        ? await implicitSessionModel(services.modelRuntime, services.settingsManager)
-        : undefined);
-    const { session: inner, modelFallbackMessage } = await createAgentSessionFromServices({
-      services,
-      sessionManager,
-      customTools: desktopTools.customTools,
-      excludeTools: [...excludedPiTools(process.platform)],
-      ...(model ? { model } : {}),
-    });
-    const realSessionId = inner.sessionId;
-    const detachMcp = () => peekMcpService()?.detach(realSessionId) ?? Promise.resolve();
-    let wrapper: AgentSessionWrapper | undefined;
     try {
-      modelSelection.finish(inner, modelFallbackMessage);
-      const sessionToolNames = await activateInitialSessionTools(inner, selection, toolPolicy, promptPolicy);
-
-      wrapper = new AgentSessionWrapper(
-        inner,
-        sessionToolNames,
-        undefined,
-        promptPolicy,
+      const desktopTools = await createDesktopSessionTools(
+        cwd,
+        sessionManager,
+        services.settingsManager,
         executionHistory,
-        toolPolicy,
-        detachMcp,
-        modelSelection,
+        { shell },
       );
-      const draft = mountedEditorDraft(realSessionId) ?? editorDraft;
-      if (draft) wrapper.editor.sync(draft);
-      wrapper.setRuntimeDiagnostics(services.diagnostics);
-      desktopTools.attach(wrapper, toolPolicy);
-      wrapper.start();
-      wrapper.syncDesktopToolActivation();
-
-      const realSessionFile = inner.sessionFile as string | undefined;
-      if (realSessionFile) cacheSessionPath(realSessionId, realSessionFile);
-
-      wrapper.onDestroy(() => {
-        if (registry.get(realSessionId) === wrapper) registry.delete(realSessionId);
+      const model = modelSelection.initialModel(services, sessionManager, explicit);
+      const { session: inner, modelFallbackMessage } = await createAgentSessionFromServices({
+        services,
+        sessionManager,
+        customTools: desktopTools.customTools,
+        excludeTools: [...excludedPiTools(process.platform)],
+        ...(model ? { model } : {}),
       });
-      registry.set(realSessionId, wrapper);
-      wrapper.beginExtensionBinding({ forceEmptySystemPrompt: sessionToolNames?.length === 0 });
+      const realSessionId = inner.sessionId;
+      const detachMcp = () => peekMcpService()?.detach(realSessionId) ?? Promise.resolve();
+      let wrapper: AgentSessionWrapper | undefined;
+      try {
+        modelSelection.finish(inner, modelFallbackMessage);
+        const sessionToolNames = await activateInitialSessionTools(inner, selection, toolPolicy, promptPolicy);
 
-      return { session: wrapper, realSessionId };
+        wrapper = new AgentSessionWrapper(
+          inner,
+          sessionToolNames,
+          undefined,
+          promptPolicy,
+          executionHistory,
+          toolPolicy,
+          detachMcp,
+          modelSelection,
+          undefined,
+          services.releaseRuntime,
+        );
+        const draft = mountedEditorDraft(realSessionId) ?? editorDraft;
+        if (draft) wrapper.editor.sync(draft);
+        wrapper.setRuntimeDiagnostics(services.diagnostics);
+        desktopTools.attach(wrapper, toolPolicy);
+        wrapper.start();
+        wrapper.syncDesktopToolActivation();
+
+        const realSessionFile = inner.sessionFile as string | undefined;
+        if (realSessionFile) cacheSessionPath(realSessionId, realSessionFile);
+
+        wrapper.onDestroy(() => {
+          if (registry.get(realSessionId) === wrapper) registry.delete(realSessionId);
+        });
+        registry.set(realSessionId, wrapper);
+        wrapper.beginExtensionBinding({ forceEmptySystemPrompt: sessionToolNames?.length === 0 });
+
+        return { session: wrapper, realSessionId };
+      } catch (error) {
+        if (wrapper) await wrapper.dispose({ reason: "session setup" });
+        else await disposeSdkSession(inner, { reason: "session setup" }, detachMcp, () => executionHistory.flush());
+        throw error;
+      }
     } catch (error) {
-      if (wrapper) await wrapper.dispose({ reason: "session setup" });
-      else await disposeSdkSession(inner, { reason: "session setup" }, detachMcp, () => executionHistory.flush());
+      await services.releaseRuntime?.();
       throw error;
     }
   })().finally(() => locks.delete(sessionId));

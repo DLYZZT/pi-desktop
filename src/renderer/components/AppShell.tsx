@@ -170,6 +170,7 @@ export function AppShell({
   }, [refreshChannelSnapshot]);
 
   const [activeTopPanel, setActiveTopPanel] = useState<"session" | null>(null);
+  const openBranchRef = useRef<(() => void) | null>(null);
   const [branchNavigation, setBranchNavigation] = useState<SessionBranchNavigation | null>(null);
 
   const toggleTopPanel = useCallback(() => {
@@ -1126,6 +1127,7 @@ export function AppShell({
               <div className="flex shrink-0 items-center self-stretch">
                 <BranchNavigator
                   key={branchNavigation.sessionId}
+                  openRef={openBranchRef}
                   tree={branchNavigation.tree}
                   activeLeafId={branchNavigation.activeLeafId}
                   onLeafChange={branchNavigation.onLeafChange}
@@ -1189,6 +1191,7 @@ export function AppShell({
                 <ChatWindow
                   session={selectedSession}
                   onBranchDataChange={setBranchNavigation}
+                  onOpenHistory={() => openBranchRef.current?.()}
                   newSessionCwd={effectiveNewSessionCwd}
                   onAgentEnd={handleAgentEnd}
                   onSessionCreated={handleSessionCreated}

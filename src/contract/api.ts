@@ -14,6 +14,7 @@ import type {
   HistoryWindow,
   LoginProgressEvent,
   ModelPreferencesResult,
+  SessionRuntimeState,
   ModelsConfig,
   ModelsConfigIssue,
   ModelsConfigSnapshot,
@@ -344,7 +345,7 @@ export interface Api {
   };
   "agent.state": {
     params: { sessionId: string };
-    result: { running: boolean; state?: unknown };
+    result: { running: boolean; state?: SessionRuntimeState };
   };
   /** Generate a concise session title from the first user message (silent LLM request, never touches session history). */
   "agent.generateTitle": {
@@ -497,6 +498,16 @@ export interface Api {
   "models.preferences.set": {
     params:
       | { cwd?: string; enabledModels: string[] | null }
+      | {
+          cwd?: string;
+          replaceUnavailableDefault: {
+            previous: { provider: string; modelId: string };
+            provider: string;
+            modelId: string;
+            scope: "global" | "project";
+            expectedVersion: string;
+          };
+        }
       | {
           cwd?: string;
           replaceRetiredDefault: {

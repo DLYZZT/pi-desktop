@@ -247,14 +247,14 @@ test("@ project file autocomplete survives component state and sends the complet
   await act(async () => {
     renderer.root.findByType("textarea").props.onKeyDown(keyboardEvent("Enter"));
   });
-  assert.equal(renderer.root.findByType("textarea").props.value, "@src/main.ts ");
+  assert.equal(renderer.root.findByType("textarea").props.value, "src/main.ts ");
   assert.deepEqual(sent, [], "completion Enter must not submit the prompt");
 
   await act(async () => {
     renderer.root.findByType("textarea").props.onKeyDown(keyboardEvent("Enter"));
     await Promise.resolve();
   });
-  assert.deepEqual(sent, ["@src/main.ts"]);
+  assert.deepEqual(sent, ["src/main.ts"]);
 
   await act(async () => renderer.unmount());
 });

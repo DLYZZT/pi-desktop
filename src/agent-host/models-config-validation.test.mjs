@@ -77,7 +77,7 @@ test("target schema preflight lists every invalid field without changing config 
 
 test("model config parsing matches SDK line comments, trailing commas and string literals without echoing malformed secrets", () => {
   const config = parseModelsConfig(
-    '\ufeff{ // comment\n "providers": {"fixture": {"apiKey": "https://example.test/a,//keep", "models": [{"id": "q\\"x",},],},},}',
+    '\ufeff{ // comment\n "providers": {"fixture": {"api":"openai-completions","baseUrl":"https://fixture.invalid","apiKey": "https://example.test/a,//keep", "models": [{"id": "q\\"x",},],},},}',
   );
   assert.equal(config.providers.fixture.apiKey, "https://example.test/a,//keep");
   assert.deepEqual(inspectModelsConfig(config), []);

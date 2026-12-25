@@ -1,3 +1,4 @@
+import { LatestRequestGate } from "@/lib/latest-request-gate";
 import { JsonObjectField } from "./JsonObjectField";
 import { ProviderModelDiscovery } from "./ProviderModelDiscovery";
 import { ManagedModelsControl, type ModelSelectionControl } from "./ManagedModelsControl";
@@ -21,11 +22,11 @@ const API_OPTIONS = [
   "openai-responses",
   "anthropic-messages",
   "google-generative-ai",
-  "openrouter-chat-images",
-  "openrouter-images",
+  "google-vertex",
 ] as const;
 
 export function ProviderDetail({
+  builtinChat,
   name,
   provider,
   onChange,
@@ -36,8 +37,11 @@ export function ProviderDetail({
   onAddModel,
   onValidityChange,
   modelSelection,
+  typedWrite,
 }: {
+  typedWrite?: boolean;
   name: string;
+  builtinChat?: boolean;
   provider: ProviderEntry;
   onChange: (p: ProviderEntry) => void;
   nameDraft: string;
@@ -54,13 +58,13 @@ export function ProviderDetail({
     onChange({ ...provider, [key]: value });
   const savedModels = modelSelection?.preferences?.models.filter((model) => model.provider === name) ?? [];
   const enabledCount = savedModels.filter((model) =>
-    isModelEnabled(model, modelSelection?.preferences?.enabledModels ?? null),
+    isModelEnabled(
+      model,
+      modelSelection?.preferences?.enabledModels ?? null,
+      modelSelection?.preferences?.enabledMatches,
+    ),
   ).length;
-  const modelCount = provider.models?.length ?? 0;
-  useEffect(() => {
-    if (!provider.api) onChange({ ...provider, api: "openai-completions" });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- initial provider load intentionally runs once.
-  }, [provider.api]);
+  const modelCount = provider.models?.filter((m) => !m.type || m.type === "chat").length ?? 0;
   return (
     <div className="custom-model-form">
       <div className="custom-model-heading">
@@ -120,9 +124,17 @@ export function ProviderDetail({
             </Field>
             <Field label={t("modelApi", "API")}>
               <Select
-                value={provider.api ?? "openai-completions"}
-                onChange={(value) => set("api", value)}
-                options={API_OPTIONS}
+                value={provider.api ?? ""}
+                onChange={(value) => set("api", value || undefined)}
+                options={[
+                  {
+                    value: "",
+                    label: builtinChat
+                      ? t("modelBuiltinApi", "Use built-in API")
+                      : t("modelApiPerEntry", "Set API on each model"),
+                  },
+                  ...new Set([...API_OPTIONS, ...(provider.api ? [provider.api] : [])]),
+                ]}
                 required
               />
             </Field>
@@ -171,16 +183,72 @@ export function ProviderDetail({
         {modelSelection && <ManagedModelsControl providerId={name} {...modelSelection} />}
       </div>
       <div hidden={section !== "advanced"}>
-        <ModelOverridesField
-          value={provider.modelOverrides}
+        <ProviderOverrides
+          provider={provider}
+          typedWrite={typedWrite}
           onValidityChange={onValidityChange}
-          onChange={(modelOverrides) => set("modelOverrides", modelOverrides)}
+          onChange={onChange}
         />
       </div>
     </div>
   );
 }
 
+export function ProviderOverrides({
+  provider,
+  typedWrite,
+  onChange,
+  onValidityChange,
+}: {
+  provider: ProviderEntry;
+  typedWrite?: boolean;
+  onChange: (provider: ProviderEntry) => void;
+  onValidityChange?: (valid: boolean) => void;
+}) {
+  const { t } = useI18n();
+  const [invalid, setInvalid] = useState<string[]>([]);
+  useEffect(() => onValidityChange?.(invalid.length === 0), [invalid, onValidityChange]);
+  function valid(key: string, ok: boolean) {
+    setInvalid((previous) => (ok ? previous.filter((k) => k !== key) : [...new Set([...previous, key])]));
+  }
+  return (
+    <>
+      <ModelOverridesField
+        value={provider.modelOverrides}
+        onValidityChange={(ok) => valid("chat", ok)}
+        onChange={(modelOverrides) => onChange({ ...provider, modelOverrides })}
+      />
+      {typedWrite && (
+        <>
+          <JsonObjectField
+            label={t("modelImageOverrides", "Image model overrides by ID (JSON)")}
+            value={provider.imageModelOverrides}
+            onValidityChange={(ok) => valid("image", ok)}
+            onChange={(imageModelOverrides) => onChange({ ...provider, imageModelOverrides })}
+          />
+          <JsonObjectField
+            label={t("modelClassifierOverrides", "Decision model overrides by ID (JSON)")}
+            value={provider.classifierModelOverrides}
+            onValidityChange={(ok) => valid("classifier", ok)}
+            onChange={(classifierModelOverrides) => onChange({ ...provider, classifierModelOverrides })}
+          />
+        </>
+      )}
+    </>
+  );
+}
+
+const modelApis = {
+  chat: API_OPTIONS,
+  image: ["openrouter-images", "openrouter-chat-images", "pi-image"],
+  classifier: [
+    "typesafe-system-one",
+    "cloudflare-workers-ai-system-one",
+    "openai-decisions",
+    "llama-cpp-classify",
+    "pi-decision",
+  ],
+} as const;
 export function ModelOverridesField(props: {
   value: ProviderEntry["modelOverrides"];
   onValidityChange?: (valid: boolean) => void;
@@ -364,6 +432,9 @@ function setDeepseekCompat(model: ModelEntry, enabled: boolean): ModelEntry {
 }
 
 export function ModelDetail({
+  builtinChat,
+  typedWrite,
+  typedTest,
   providerName,
   provider,
   model,
@@ -374,11 +445,16 @@ export function ModelDetail({
   providerName: string;
   provider: ProviderEntry;
   model: ModelEntry;
+  typedWrite?: boolean;
+  typedTest?: boolean;
+  builtinChat?: boolean;
   onChange: (m: ModelEntry) => void;
   onDelete: () => void;
   onValidityChange?: (valid: boolean) => void;
 }) {
   const { t } = useI18n();
+  const kind = model.type === "image" || model.type === "classifier" ? model.type : "chat";
+  const chat = kind === "chat";
   const [invalidFields, setInvalidFields] = useState<string[]>(() =>
     Object.values(model.thinkingLevelMap ?? {}).some(
       (value) => value !== null && (typeof value !== "string" || !value.trim()),
@@ -393,6 +469,7 @@ export function ModelDetail({
     const next = valid ? invalidFields.filter((field) => field !== key) : [...new Set([...invalidFields, key])];
     setInvalidFields(next);
   };
+  const [testGate] = useState(() => new LatestRequestGate());
   const [testState, setTestState] = useState<ModelTestState>({ phase: "idle" });
   const set = <K extends keyof ModelEntry>(k: K, v: ModelEntry[K]) => onChange({ ...model, [k]: v });
   const costVal = (k: keyof NonNullable<ModelEntry["cost"]>) =>
@@ -418,13 +495,18 @@ export function ModelDetail({
 
   useEffect(() => {
     setTestState({ phase: "idle" });
-  }, [providerName, provider.baseUrl, provider.api, provider.apiKey, model.id, model.api]);
+    return () => {
+      testGate.invalidate();
+    };
+  }, [providerName, provider, model, testGate]);
 
   const handleTest = useCallback(async () => {
     if (!model.id.trim() || testState.phase === "testing") return;
+    const generation = testGate.begin();
     setTestState({ phase: "testing" });
     try {
       const d = await call("modelsConfig.test", { providerName, provider, model });
+      if (!testGate.isCurrent(generation)) return;
       if (!d.ok) {
         setTestState({
           phase: "error",
@@ -441,9 +523,10 @@ export function ModelDetail({
         responseText: d.responseText,
       });
     } catch (e) {
-      setTestState({ phase: "error", message: e instanceof Error ? e.message : String(e) });
+      if (testGate.isCurrent(generation))
+        setTestState({ phase: "error", message: e instanceof Error ? e.message : String(e) });
     }
-  }, [model, provider, providerName, t, testState.phase]);
+  }, [model, provider, providerName, t, testState.phase, testGate]);
 
   return (
     <div className="custom-model-form">
@@ -489,7 +572,11 @@ export function ModelDetail({
           <button
             type="button"
             onClick={handleTest}
-            disabled={!model.id.trim() || testState.phase === "testing"}
+            disabled={
+              !model.id.trim() ||
+              testState.phase === "testing" ||
+              (!chat && (!typedTest || (kind === "classifier" && !model.contextWindow)))
+            }
             title={t("modelTestConnection", "Test model connection")}
             style={{
               height: 32,
@@ -553,6 +640,29 @@ export function ModelDetail({
       </div>
 
       <div className="custom-model-fields">
+        {typedWrite && (
+          <Field label={t("modelKind", "Model type")}>
+            <Select
+              required
+              value={kind}
+              options={[
+                { value: "chat", label: t("modelChatKind", "Chat") },
+                { value: "classifier", label: t("modelDecision", "Decision") },
+                { value: "image", label: t("modelImageGeneration", "Image generation") },
+              ]}
+              onChange={(next) => {
+                const type = next as keyof typeof modelApis;
+                if (type === kind) return;
+                onChange({ ...model, type, api: type === "chat" ? undefined : modelApis[type][0] });
+              }}
+            />
+          </Field>
+        )}
+        {!chat && (
+          <p className="custom-model-hint">
+            {t("modelTypedUsage", "Testing makes a billable request. Shared CLI profiles require Pi 1.11.0 or newer.")}
+          </p>
+        )}
         <Field label={t("modelId", "ID *")}>
           <TextInput value={model.id} onChange={(v) => set("id", v)} placeholder="model-id" mono />
         </Field>
@@ -572,24 +682,40 @@ export function ModelDetail({
               options={[
                 {
                   value: "",
-                  label: t("modelInheritApi", "Use provider API ({api})").replace(
-                    "{api}",
-                    provider.api ?? "openai-completions",
-                  ),
+                  label:
+                    chat && provider.api
+                      ? t("modelInheritApi", "Use provider API ({api})").replace("{api}", provider.api)
+                      : chat
+                        ? builtinChat
+                          ? t("modelBuiltinApi", "Use built-in API")
+                          : t("modelApiRequired", "Specify an API for this model.")
+                        : t("modelApiReplace", "Inherit only when replacing a model of the same type and ID"),
                 },
-                ...API_OPTIONS,
+                ...new Set([...modelApis[kind], ...(model.api ? [model.api] : [])]),
               ]}
             />
           </Field>
         </div>
       </div>
 
+      {!chat && (
+        <Field label={t("modelEndpointOverride", "Model endpoint override")}>
+          <TextInput
+            value={model.baseUrl ?? ""}
+            placeholder={provider.baseUrl ?? "https://…"}
+            onChange={(v) => set("baseUrl", v || undefined)}
+            mono
+          />
+        </Field>
+      )}
       <div style={{ display: "flex", gap: 20, flexWrap: "wrap" }}>
-        <Check
-          label={t("modelReasoning", "Reasoning / thinking")}
-          checked={model.reasoning ?? false}
-          onChange={(v) => set("reasoning", v || undefined)}
-        />
+        {chat && (
+          <Check
+            label={t("modelReasoning", "Reasoning / thinking")}
+            checked={model.reasoning ?? false}
+            onChange={(v) => set("reasoning", v || undefined)}
+          />
+        )}
         <Check
           label={t("modelImageInput", "Image input")}
           checked={model.input?.includes("image") ?? false}
@@ -597,7 +723,7 @@ export function ModelDetail({
         />
       </div>
 
-      {model.reasoning && (
+      {chat && model.reasoning && (
         <>
           {((model.api ?? provider.api ?? "openai-completions") === "openai-completions" ||
             hasDeepseekCompat(model)) && (
@@ -642,20 +768,31 @@ export function ModelDetail({
       )}
 
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-        <Field label={t("modelContextWindow", "Context window (tokens)")}>
-          <NumInput
-            value={model.contextWindow !== undefined ? String(model.contextWindow) : ""}
-            onChange={(value) => set("contextWindow", applyStrictOptionalPositiveInteger(model.contextWindow, value))}
-            placeholder="128000"
+        {kind !== "image" && (
+          <Field label={t("modelContextWindow", "Context window (tokens)") + (kind === "classifier" ? " *" : "")}>
+            <NumInput
+              value={model.contextWindow !== undefined ? String(model.contextWindow) : ""}
+              onChange={(value) => set("contextWindow", applyStrictOptionalPositiveInteger(model.contextWindow, value))}
+              placeholder="128000"
+            />
+          </Field>
+        )}
+        {chat && (
+          <Field label={t("modelMaxOutputTokens", "Max output tokens")}>
+            <NumInput
+              value={model.maxTokens !== undefined ? String(model.maxTokens) : ""}
+              onChange={(value) => set("maxTokens", applyStrictOptionalPositiveInteger(model.maxTokens, value))}
+              placeholder="16384"
+            />
+          </Field>
+        )}
+        {kind === "image" && (
+          <Check
+            label={t("modelTextOutput", "Also return text")}
+            checked={model.output?.includes("text") ?? false}
+            onChange={(v) => set("output", v ? ["image", "text"] : ["image"])}
           />
-        </Field>
-        <Field label={t("modelMaxOutputTokens", "Max output tokens")}>
-          <NumInput
-            value={model.maxTokens !== undefined ? String(model.maxTokens) : ""}
-            onChange={(value) => set("maxTokens", applyStrictOptionalPositiveInteger(model.maxTokens, value))}
-            placeholder="16384"
-          />
-        </Field>
+        )}
       </div>
 
       <details className="custom-model-disclosure">
@@ -672,20 +809,24 @@ export function ModelDetail({
             </div>
           </div>
           <SectionTitle>{t("modelAdvancedParameters", "Advanced model parameters")}</SectionTitle>
-          <JsonObjectField
-            label={t("modelSamplingParams", "Sampling parameters (JSON)")}
-            example={JSON.stringify({ temperature: 0.2, top_p: 0.9 }, null, 2)}
-            value={model.samplingParams}
-            onValidityChange={(valid) => validField("samplingParams", valid)}
-            onChange={(value) => set("samplingParams", value)}
-          />
-          <JsonObjectField
-            label={t("modelSamplingByThinking", "Sampling parameters by thinking level (JSON)")}
-            example={JSON.stringify({ high: { temperature: 0.2 }, low: { temperature: 0.7 } }, null, 2)}
-            value={model.samplingParamsByThinkingLevel as Record<string, unknown> | undefined}
-            onValidityChange={(valid) => validField("samplingParamsByThinkingLevel", valid)}
-            onChange={(value) => set("samplingParamsByThinkingLevel", value)}
-          />
+          {chat && (
+            <>
+              <JsonObjectField
+                label={t("modelSamplingParams", "Sampling parameters (JSON)")}
+                example={JSON.stringify({ temperature: 0.2, top_p: 0.9 }, null, 2)}
+                value={model.samplingParams}
+                onValidityChange={(valid) => validField("samplingParams", valid)}
+                onChange={(value) => set("samplingParams", value)}
+              />
+              <JsonObjectField
+                label={t("modelSamplingByThinking", "Sampling parameters by thinking level (JSON)")}
+                example={JSON.stringify({ high: { temperature: 0.2 }, low: { temperature: 0.7 } }, null, 2)}
+                value={model.samplingParamsByThinkingLevel as Record<string, unknown> | undefined}
+                onValidityChange={(valid) => validField("samplingParamsByThinkingLevel", valid)}
+                onChange={(value) => set("samplingParamsByThinkingLevel", value)}
+              />
+            </>
+          )}
           <JsonObjectField
             label={t("modelInputLimits", "Image and request input limits (JSON)")}
             example={JSON.stringify({ images: { resize: { maxWidth: 2000, maxHeight: 2000 } } }, null, 2)}

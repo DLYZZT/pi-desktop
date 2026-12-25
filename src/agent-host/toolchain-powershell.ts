@@ -164,6 +164,8 @@ export function createToolchainPowerShellOptions(
         delete env[key];
         if (spawnContext.env[key] !== undefined) env[key] = spawnContext.env[key];
       }
+      if (!Object.keys(env).some((k) => k.toUpperCase() === "POWERSHELL_TELEMETRY_OPTOUT"))
+        env.POWERSHELL_TELEMETRY_OPTOUT = "1";
       return { ...spawnContext, env: sanitizeToolEnvironment(env) };
     },
     operations: {

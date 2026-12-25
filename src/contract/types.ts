@@ -89,7 +89,14 @@ export interface SessionRetryInfo {
   modelSwitch?: { from: string; to: string };
 }
 
+export type ModelKind = "chat" | "classifier" | "image";
+export interface RadiusBilling {
+  provider: string;
+  modelId: string;
+  pool: "plan" | "payg";
+}
 export interface SessionRuntimeState {
+  billing?: RadiusBilling | null;
   retryInfo?: SessionRetryInfo | null;
   pendingDialogs?: import("../shared/types").ExtensionDialogRequest[];
   pendingEditorEdit?: import("../shared/extension-editor").PendingEditorEdit;
@@ -158,7 +165,8 @@ export interface ModelInfo {
 
 export interface ModelCatalogWarning {
   provider: string;
-  code: "PROVIDER_REFRESH_FAILED" | "PROVIDER_AVAILABILITY_FAILED" | "MODEL_REFRESH_TIMEOUT";
+  code:
+    "PROVIDER_CONFIG_INVALID" | "PROVIDER_REFRESH_FAILED" | "PROVIDER_AVAILABILITY_FAILED" | "MODEL_REFRESH_TIMEOUT";
   message: string;
 }
 
@@ -172,6 +180,8 @@ export interface ModelCatalogStatus {
 export type ModelImageInput = "image" | "text" | "routed";
 
 export interface ModelsListResult {
+  defaultSource?: "saved" | "scope" | "recommendation" | "builtin";
+  selectionNotice?: ModelSelectionNotice;
   retiredRadiusDefault?: boolean;
   radiusReplacementAvailable?: boolean;
   imageInputs?: Record<string, ModelImageInput>;
@@ -184,6 +194,11 @@ export interface ModelsListResult {
 }
 
 export interface ModelPreferencesResult {
+  /** Exact IDs matched by each CLI alias, case variant or glob, without rewriting shared settings. */
+  enabledMatches?: Record<string, string[]>;
+  unavailableRefs?: string[];
+  unavailableProviders?: string[];
+  unavailableDefault?: { provider: string; modelId: string; scope: "global" | "project"; version: string };
   retiredRadiusDefault?: { scope: "global" | "project"; version: string };
   models: ModelInfo[];
   /** null means every available model is enabled, including models added later. */
@@ -203,6 +218,8 @@ export interface ModelsConfig {
 }
 
 export interface ModelsConfigSnapshot {
+  builtinChatProviders?: string[];
+  capabilities?: { typedModelWrite: boolean; typedDraftTest: boolean };
   config: ModelsConfig;
   version: string;
   azureUpgrade?: AzureUpgradeReport;
@@ -217,6 +234,16 @@ export type OpenRouterImageSetting =
   | { provider: string; scope: "override"; modelId: string };
 
 export interface ModelsConfigIssue {
+  code?:
+    | "MODEL_API_REQUIRED"
+    | "MODEL_BASE_URL_REQUIRED"
+    | "PROVIDER_CONFIG_INVALID"
+    | "MODEL_API_TYPE"
+    | "MODEL_SCHEMA"
+    | "MODEL_DUPLICATE";
+  provider?: string;
+  modelType?: ModelKind;
+  repair?: { index: number; api: string; modelId: string; type: "classifier" | "image" };
   openRouterImage?: OpenRouterImageSetting;
   path: string;
   message: string;
@@ -231,7 +258,15 @@ export interface AzureUpgradeReport {
 
 export interface ModelSelectionNotice {
   requiresChoice: boolean;
-  reason: "azure-renamed" | "restore-fallback" | "azure-review" | "config-invalid" | "radius-retired";
+  reason:
+    | "provider-invalid"
+    | "scope-unavailable"
+    | "route-unavailable"
+    | "azure-renamed"
+    | "restore-fallback"
+    | "azure-review"
+    | "config-invalid"
+    | "radius-retired";
   radiusReplacementAvailable?: boolean;
   requested?: { provider: string; modelId: string };
   actual?: { provider: string; modelId: string };

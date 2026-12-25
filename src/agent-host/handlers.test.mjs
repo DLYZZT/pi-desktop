@@ -815,6 +815,8 @@ test("session, model configuration, and auth handlers isolate state and preserve
   const v087Config = {
     providers: {
       custom: {
+        api: "openai-completions",
+        baseUrl: "https://fixture.invalid/v1",
         headers: { Authorization: "Bearer test", "X-Remove-Me": null },
         models: [
           {

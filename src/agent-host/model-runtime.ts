@@ -11,7 +11,7 @@ type RefreshableRuntime = {
   refresh(options: { allowNetwork?: boolean; force?: boolean; signal?: AbortSignal }): Promise<ModelsRefreshResult>;
 };
 
-type RuntimeServices = { modelRuntime: RefreshableRuntime };
+type RuntimeServices = { modelRuntime: RefreshableRuntime; releaseRuntime?: () => Promise<void> };
 
 export type ModelCatalogRefreshOutcome<T extends RuntimeServices> = {
   services: T;
@@ -97,13 +97,14 @@ export class ModelCatalogRefreshCoordinator {
     const finish = async (outcome: ModelCatalogRefreshOutcome<T>): Promise<ModelCatalogRefreshOutcome<T> | R> =>
       project ? project(outcome, active.controller.signal) : outcome;
 
+    let operation: Promise<ModelCatalogRefreshOutcome<T> | R> | undefined;
     try {
-      const operation = (async () => {
+      operation = (async () => {
         services = await createServices(active.controller.signal);
         if (active.controller.signal.aborted)
           throw new ModelCatalogRefreshAbortedError(active.abortKind ?? "cancelled");
         if (this.isOffline()) {
-          return finish({
+          return await finish({
             services,
             catalog: { source: "offline", refreshed: false, aborted: false, warnings: [] } satisfies ModelCatalogStatus,
           });
@@ -114,7 +115,7 @@ export class ModelCatalogRefreshCoordinator {
           force: true,
           signal: active.controller.signal,
         });
-        return finish({
+        return await finish({
           services,
           catalog: {
             source: "network",
@@ -124,16 +125,17 @@ export class ModelCatalogRefreshCoordinator {
           } satisfies ModelCatalogStatus,
         });
       })();
-      this.settling.add(operation);
-      void operation.then(
-        () => this.settling.delete(operation),
-        () => this.settling.delete(operation),
+      const task = operation;
+      this.settling.add(task);
+      void task.then(
+        () => this.settling.delete(task),
+        () => this.settling.delete(task),
       );
       const outcome = await Promise.race([operation, aborted]);
       if (outcome !== abortedMarker) return outcome;
       if (!services) throw new ModelCatalogRefreshAbortedError(active.abortKind ?? "cancelled");
       const timedOut = active.abortKind === "timeout";
-      return finish({
+      return await finish({
         services,
         catalog: {
           source: "network",
@@ -151,6 +153,14 @@ export class ModelCatalogRefreshCoordinator {
         },
       });
     } finally {
+      // A cancelled projection may have returned its cached answer before the
+      // underlying operation settled. Keep its runtime alive for both readers.
+      if (project && operation) {
+        const cleanup = operation.catch(() => {}).then(() => services?.releaseRuntime?.());
+        this.settling.add(cleanup);
+        const done = () => this.settling.delete(cleanup);
+        void cleanup.then(done, done);
+      }
       this.timers.clearTimeout(timer);
       if (this.byRequestId.get(requestId) === active) this.byRequestId.delete(requestId);
       if (this.byCwd.get(cwd) === active) this.byCwd.delete(cwd);
@@ -222,4 +232,10 @@ export async function reloadSharedModelRuntimeConfig(): Promise<void> {
   if (!sharedRuntimePromise) return;
   const runtime = await sharedRuntimePromise;
   await runtime.refresh({ allowNetwork: false });
+}
+
+export async function disposeSharedModelRuntime() {
+  const shared = sharedRuntimePromise;
+  sharedRuntimePromise = undefined;
+  if (shared) await (await shared).dispose();
 }

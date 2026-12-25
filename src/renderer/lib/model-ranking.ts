@@ -12,6 +12,8 @@ export function sortedModelGroups(
   order: ModelOrder,
 ) {
   const query = search.trim().toLowerCase();
+  const compact = (s: string) => s.toLowerCase().replace(/[\s._-]+/gu, "");
+  const modelNumber = /\d/u.test(query) ? compact(query) : "";
   const byProvider = new Map<string, ModelInfo[]>();
   const favorite = (m: ModelInfo) => Number(favorites.has(favoriteId(m)));
   const exact = (m: ModelInfo) =>
@@ -22,7 +24,9 @@ export function sortedModelGroups(
   for (const model of models) {
     if (
       query &&
-      ![model.provider + "/" + model.id, model.name, model.label].some((v) => v?.toLowerCase().includes(query))
+      ![model.provider + "/" + model.id, model.name, model.label].some(
+        (v) => v && (v.toLowerCase().includes(query) || (modelNumber && compact(v).includes(modelNumber))),
+      )
     )
       continue;
     const group = byProvider.get(model.provider);

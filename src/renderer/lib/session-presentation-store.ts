@@ -6,6 +6,7 @@ export interface SessionPresentation {
   sessionId: string | null;
   info: SessionInfo | null;
   stats: SessionStatsInfo | null;
+  billing?: SessionRuntimeState["billing"];
   contextUsage: NonNullable<SessionRuntimeState["contextUsage"]> | null;
 }
 

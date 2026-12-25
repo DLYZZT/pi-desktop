@@ -1,6 +1,9 @@
 import type { DiscoveredModel, OpenRouterImageSetting } from "@contract/types";
 
 export interface ModelEntry {
+  type?: "chat" | "image" | "classifier";
+  output?: string[];
+  baseUrl?: string;
   id: string;
   name?: string;
   api?: string;
@@ -23,6 +26,8 @@ export interface ProviderEntry {
   compat?: Record<string, unknown>;
   models?: ModelEntry[];
   modelOverrides?: Record<string, unknown>;
+  imageModelOverrides?: Record<string, unknown>;
+  classifierModelOverrides?: Record<string, unknown>;
   [key: string]: unknown;
 }
 
@@ -33,7 +38,7 @@ export function mergeDiscoveredModels(
   baseUrl: string,
 ): { provider: ProviderEntry; added: number } {
   const models = [...(provider.models ?? [])];
-  const ids = new Set(models.map((model) => model.id));
+  const ids = new Set(models.filter((m) => !m.type || m.type === "chat").map((model) => model.id));
   let added = 0;
   for (const model of discovered) {
     if (ids.has(model.id)) continue;
@@ -294,4 +299,27 @@ export function reviewOpenRouterImageApi(config: ModelsJson, target: OpenRouterI
       },
     },
   };
+}
+
+export function hasTypedModels(config: ModelsJson) {
+  return Object.values(config.providers ?? {}).some(
+    (p) =>
+      p.classifierModelOverrides ||
+      p.imageModelOverrides ||
+      p.models?.some((m) => m.type === "image" || m.type === "classifier"),
+  );
+}
+export function repairTypedEntry(config: ModelsJson, issue: import("@contract/types").ModelsConfigIssue): ModelsJson {
+  const { repair, provider } = issue;
+  if (!repair || !provider) return config;
+  const def = config.providers?.[provider];
+  const current = def?.models?.[repair.index];
+  if (
+    !current ||
+    current.id !== repair.modelId ||
+    (current.type ?? "chat") !== "chat" ||
+    (current.api ?? def?.api) !== repair.api
+  )
+    return config;
+  return replaceModelEntry(config, provider, repair.index, { ...current, type: repair.type, api: repair.api });
 }

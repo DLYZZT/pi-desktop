@@ -58,13 +58,19 @@ export function createAgentHandlers({
         cwd,
         toolNames,
         editorDraft === undefined ? undefined : readEditorDraft(editorDraft),
+        provider && modelId && modelSelectionExplicit !== false ? { provider, modelId } : undefined,
       );
       allowFileRoot(cwd);
 
       // ISSUE-003: single event-binding entry only (ensureSessionEvents)
       bindEvents(session, realSessionId);
 
-      if (provider && modelId && modelSelectionExplicit !== false) {
+      if (
+        provider &&
+        modelId &&
+        modelSelectionExplicit !== false &&
+        (session.inner.model?.id !== modelId || session.inner.model?.provider !== provider)
+      ) {
         await session.send({ type: "set_model", provider, modelId });
       }
       if (thinkingLevel) {
@@ -112,7 +118,7 @@ export function createAgentHandlers({
       const { sessionId } = params as { sessionId: string };
       const session = getRpcSession(sessionId);
       if (!session || !session.isAlive()) return { running: false };
-      const state = await session.send({ type: "get_state" });
+      const state = (await session.send({ type: "get_state" })) as import("../../contract/types").SessionRuntimeState;
       return { running: true, state };
     },
   } satisfies AgentHandlers;

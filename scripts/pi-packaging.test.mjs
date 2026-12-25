@@ -117,6 +117,23 @@ test("the actual electron-builder loader resolves the inherited Pi configuration
   t.mock.method(log, "info", (fields, message) => t.diagnostic(`${message}: ${fields.file}`));
   const { getConfig } = builderRequire("app-builder-lib/out/util/config/config.js");
   const config = await getConfig(root);
+  const { getMainFileMatchers } = builderRequire("app-builder-lib/out/fileMatcher.js");
+  for (const target of ["mac", "win", "linux"]) {
+    const matchers = getMainFileMatchers(
+      root,
+      path.join(root, "app"),
+      (s) => s,
+      config[target],
+      { info: { config, projectDir: root, buildResourcesDir: "build", debugLogger: { isEnabled: false } } },
+      path.join(root, "dist", "preview"),
+      false,
+    );
+    const appMatchers = matchers.filter((m) => m.from === root);
+    assert.ok(appMatchers.some((m) => m.patterns.includes("out/**/*")));
+    for (const matcher of appMatchers)
+      assert.ok(!matcher.patterns.includes("**/*"), target + " must never walk the whole working tree");
+  }
+
   const { graph, files } = installedPiPackaging(root);
   assertFileSetSources(root, config.files);
   for (const directory of graph.keys()) {

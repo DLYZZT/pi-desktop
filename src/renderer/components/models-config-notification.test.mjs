@@ -1255,3 +1255,51 @@ test("naming a newly added provider does not request a migration for an unsaved 
   assert.deepEqual(Object.keys(fixture.requests[0].params.config.providers), ["new-provider"]);
   assert.equal(fixture.requests[0].params.providerRenames, undefined);
 });
+
+test("invalid model overrides cannot report saved state until the draft is restored", async (t) => {
+  const fixture = await mount(t, { config: { providers: { custom: { api: "openai-completions" } } } });
+  const input = () => fixture.detail("ProviderDetail").findByType("textarea");
+  const page = () => text(fixture.renderer.root);
+  const save = () => fixture.renderer.root.find((n) => n.type === "button" && text(n) === "Save");
+  assert.match(page(), /Connection and model definitions are saved/);
+  await act(async () => input().props.onChange({ target: { value: "{" } }));
+  assert.equal(save().props.disabled, true);
+  assert.match(page(), /Connection or model changes are not saved/);
+  assert.doesNotMatch(page(), /Connection and model definitions are saved/);
+  await act(async () => input().props.onChange({ target: { value: "" } }));
+  assert.equal(save().props.disabled, false);
+  assert.match(page(), /Connection and model definitions are saved/);
+});
+
+test("clearing the last override prunes the empty entry and refreshes both login catalogs immediately", async (t) => {
+  const fixture = await mount(t, {
+    config: { providers: { "api-fixture": { modelOverrides: { sample: { name: "test" } } } } },
+  });
+  const calls = (method) => testApi.state.calls.filter((x) => x.method === method).length;
+  const apiCount = calls("auth.allProviders"),
+    oauthCount = calls("auth.providers");
+  const input = fixture.detail("ProviderDetail").findByType("textarea");
+  await act(async () => input.props.onChange({ target: { value: "" } }));
+  await fixture.click("Save");
+  assert.deepEqual(fixture.requests[0].params.config.providers, {});
+  await fixture.reply(0, { ok: true, version: "cleared" });
+  assert.ok(calls("auth.allProviders") > apiCount);
+  assert.ok(calls("auth.providers") > oauthCount);
+});
+test("CLI aliases are visibly enabled and duplicate warnings leave other edits available", async (t) => {
+  const data = { id: "claude-sonnet-5-6", name: "Sonnet", provider: "demo" };
+  const fixture = await mount(t, {
+    config: { providers: { demo: { api: "openai-completions", models: [data] } } },
+    preferences: { models: [data], enabledModels: ["sonnet"], enabledMatches: { sonnet: ["demo/claude-sonnet-5-6"] } },
+    warnings: [
+      { provider: "other", code: "MODEL_DUPLICATE", path: "/providers/other/models/1/id", message: "duplicate" },
+    ],
+  });
+  const detail = fixture.detail("ProviderDetail");
+  assert.match(text(detail), /1 of 1 enabled/);
+  assert.match(text(fixture.renderer.root), /last definition takes effect/);
+  assert.doesNotMatch(text(detail), /Use built-in API/);
+  await fixture.click("Save");
+  assert.equal(fixture.requests[0].method, "modelsConfig.set");
+  await fixture.reply(0, { ok: true, version: "saved" });
+});

@@ -8,11 +8,13 @@ export function RadiusDefaultNotice({
   cwd,
   preferences,
   retired,
+  previous,
   onSaved,
   onReload,
 }: {
   cwd?: string;
   preferences: ModelPreferencesResult;
+  previous?: ModelPreferencesResult["unavailableDefault"];
   retired: NonNullable<ModelPreferencesResult["retiredRadiusDefault"]>;
   onSaved(result: ModelPreferencesResult): void;
   onReload(): Promise<void>;
@@ -28,15 +30,24 @@ export function RadiusDefaultNotice({
     if (!selected || saving) return;
     setSaving(true);
     try {
-      const result = await call("models.preferences.set", {
-        cwd,
-        replaceRetiredDefault: {
-          scope: retired.scope,
-          expectedVersion: retired.version,
-          provider: selected.provider,
-          modelId: selected.id,
-        },
-      });
+      const target = {
+        scope: retired.scope,
+        expectedVersion: retired.version,
+        provider: selected.provider,
+        modelId: selected.id,
+      };
+      const result = await call(
+        "models.preferences.set",
+        previous
+          ? {
+              cwd,
+              replaceUnavailableDefault: {
+                ...target,
+                previous: { provider: previous.provider, modelId: previous.modelId },
+              },
+            }
+          : { cwd, replaceRetiredDefault: target },
+      );
       onSaved(result);
     } catch {
       setError(true);
@@ -57,11 +68,17 @@ export function RadiusDefaultNotice({
       }}
     >
       <span>
-        {t(
-          "radiusDefaultRetired",
-          "Radius retired balanced. Choose a new default for future chats. Existing conversations are preserved.",
-        )}
-        {models.some((m) => m.provider === "radius" && m.id === "deepseek-v4.1-flash") &&
+        {previous
+          ? t(
+              "modelDefaultUnavailable",
+              "Default model {model} is unavailable. Select a new default for future chats.",
+            ).replace("{model}", previous.provider + "/" + previous.modelId)
+          : t(
+              "radiusDefaultRetired",
+              "Radius retired balanced. Choose a new default for future chats. Existing conversations are preserved.",
+            )}
+        {!previous &&
+          models.some((m) => m.provider === "radius" && m.id === "deepseek-v4.1-flash") &&
           " " + t("radiusRecommend", "We recommend deepseek-v4.1-flash.")}
       </span>
       <div style={{ display: "flex", alignItems: "end", gap: 10, flexWrap: "wrap" }}>

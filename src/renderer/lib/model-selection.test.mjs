@@ -45,3 +45,17 @@ test("enabling every known model collapses preferences back to all models", asyn
   const current = ["anthropic/claude-sonnet"];
   assert.equal(setProviderModelsEnabled(models, current, "openai", true), null);
 });
+
+test("CLI matches drive counts and edits without re-enabling a removed match", async () => {
+  const { isModelEnabled, toggleModelEnabled } = await loadModule();
+  const cli = ["sonnet", "OpenAI/GPT-5", "future/model"];
+  const matches = { sonnet: ["anthropic/claude-sonnet"], "OpenAI/GPT-5": ["openai/gpt-5"] };
+  assert.equal(isModelEnabled(models[2], cli, matches), true);
+  assert.equal(isModelEnabled(models[0], cli, matches), true);
+  assert.equal(isModelEnabled(models[1], cli, matches), false);
+  assert.deepEqual(toggleModelEnabled(models, cli, models[2], false, matches), ["future/model", "OpenAI/GPT-5"]);
+  assert.deepEqual(
+    toggleModelEnabled(models, ["openai/*"], models[0], false, { "openai/*": ["openai/gpt-5", "openai/gpt-5-mini"] }),
+    ["openai/gpt-5-mini"],
+  );
+});

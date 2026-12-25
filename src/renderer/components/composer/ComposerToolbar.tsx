@@ -458,7 +458,14 @@ function ComposerToolbarView({
                                 whiteSpace: "normal",
                               }}
                             >
-                              {warning.message}
+                              {warning.code === "PROVIDER_CONFIG_INVALID"
+                                ? warning.provider +
+                                  " · " +
+                                  t(
+                                    "modelProviderInvalid",
+                                    "Provider settings could not be applied. Repair the configuration or choose another provider.",
+                                  )
+                                : warning.message}
                             </div>
                           ))}
                         </div>

@@ -1,5 +1,5 @@
 import type { CredentialStore } from "@earendil-works/pi-ai";
-import { ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { createDesktopModelRuntime } from "./model-credentials";
 import type { PiRuntimeProbeResult } from "../contract/runtime";
 import { readPiRuntimeVersion } from "./runtime-version";
 import { probePiToolRuntime } from "./pi-tool-runtime-probe";
@@ -20,32 +20,36 @@ export async function probePiRuntimeModules(exerciseTools = false): Promise<PiRu
       throw new Error("Runtime probe must not delete credentials");
     },
   };
-  const runtime = await ModelRuntime.create({
+  const runtime = await createDesktopModelRuntime({
     credentials,
     modelsPath: null,
     allowModelNetwork: false,
     refreshOnCreate: false,
   });
-  let oauthLoaded = false;
   try {
-    await runtime.login("openai", "oauth", {
-      async prompt() {
-        throw new Error("Runtime probe must not prompt");
-      },
-      notify() {
-        throw new Error("Runtime probe must not start authorization");
-      },
-    });
-  } catch (error) {
-    if (!(error instanceof Error) || !error.message.includes("requires a device ID (UUID)")) throw error;
-    oauthLoaded = true;
+    let oauthLoaded = false;
+    try {
+      await runtime.login("openai", "oauth", {
+        async prompt() {
+          throw new Error("Runtime probe must not prompt");
+        },
+        notify() {
+          throw new Error("Runtime probe must not start authorization");
+        },
+      });
+    } catch (error) {
+      if (!(error instanceof Error) || !error.message.includes("requires a device ID (UUID)")) throw error;
+      oauthLoaded = true;
+    }
+    if (!oauthLoaded) throw new Error("OpenAI OAuth runtime probe did not reach the lazy login module");
+    const mcp = await import("@earendil-works/pi-mcp");
+    const oauth = await import("@earendil-works/pi-mcp/oauth");
+    if (typeof mcp.McpClient !== "function" || typeof oauth.authorizeMcp !== "function") {
+      throw new Error("MCP client or OAuth public entry is missing");
+    }
+    const tools = exerciseTools ? await probePiToolRuntime(runtime) : {};
+    return { piVersion: readPiRuntimeVersion(), openaiOAuthLoaded: true, mcpLoaded: true, ...tools };
+  } finally {
+    await runtime.dispose();
   }
-  if (!oauthLoaded) throw new Error("OpenAI OAuth runtime probe did not reach the lazy login module");
-  const mcp = await import("@earendil-works/pi-mcp");
-  const oauth = await import("@earendil-works/pi-mcp/oauth");
-  if (typeof mcp.McpClient !== "function" || typeof oauth.authorizeMcp !== "function") {
-    throw new Error("MCP client or OAuth public entry is missing");
-  }
-  const tools = exerciseTools ? await probePiToolRuntime(runtime) : {};
-  return { piVersion: readPiRuntimeVersion(), openaiOAuthLoaded: true, mcpLoaded: true, ...tools };
 }

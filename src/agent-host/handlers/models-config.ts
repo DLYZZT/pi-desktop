@@ -1,7 +1,7 @@
+import { pruneClearedProviders } from "../../shared/model-overrides";
 import { validateModelEditorConfig } from "../model-editor-validation";
 import {
   existsSync,
-  chmodSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -12,17 +12,22 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createHash } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { createDesktopModelRuntime } from "../model-credentials";
-import { probeChatModel } from "../model-chat-probe";
+import { testCatalogModel } from "./model-settings";
 import { discoverProviderModels } from "../model-discovery";
 import type { ApiHandler } from "../../contract/rpc";
 import { RpcError } from "../../contract/types";
 import { reloadSharedModelRuntimeConfig } from "../model-runtime";
 import { ensureAzureUpgrade } from "../azure-upgrade";
 import { withLockedJsonFile } from "../../shared/node/locked-json-file";
-import { inspectModelsConfig, inspectModelsConfigCompatibility, parseModelsConfig } from "../models-config-validation";
+import {
+  builtinChatProviders,
+  inspectModelsConfig,
+  inspectModelsConfigCompatibility,
+  parseModelsConfig,
+} from "../models-config-validation";
 import { ensureProviderRenameSettings, withProviderRenames } from "../provider-renames";
 
 function getModelsPath(): string {
@@ -77,7 +82,7 @@ async function writeModelsJson(
       const initial = readModelsFileSnapshot();
       if (initial.version !== expectedVersion) throw modelsConfigConflict(expectedVersion, initial.version);
       // ISSUE-009: atomic write via temp + rename; keep .bak of previous good file
-      const tmp = `${p}.${process.pid}.tmp`;
+      const tmp = `${p}.${randomUUID()}.tmp`;
       const bak = `${p}.bak`;
       const serialized = JSON.stringify(
         withProviderRenames(
@@ -88,18 +93,29 @@ async function writeModelsJson(
         null,
         2,
       );
-      writeFileSync(tmp, serialized, { encoding: "utf8", mode: 0o600 });
+      writeFileSync(tmp, serialized, { flag: "wx", encoding: "utf8", mode: 0o600 });
       try {
         const beforeCommit = readModelsFileSnapshot();
         if (beforeCommit.version !== expectedVersion) throw modelsConfigConflict(expectedVersion, beforeCommit.version);
         if (beforeCommit.raw !== null) {
+          const backup = tmp + ".bak";
           try {
-            writeFileSync(bak, beforeCommit.raw, { encoding: "utf8", mode: 0o600 });
-            if (process.platform !== "win32") chmodSync(bak, 0o600);
+            writeFileSync(backup, beforeCommit.raw, { flag: "wx", encoding: "utf8", mode: 0o600 });
+            renameSync(backup, bak);
           } catch {
-            /* ignore bak failure */
+            try {
+              unlinkSync(backup);
+            } catch {
+              /* no partial backup */
+            }
+            throw new RpcError({
+              code: "BACKUP_FAILED",
+              message: "Could not back up models.json. No changes were saved.",
+            });
           }
         }
+        const latest = readModelsFileSnapshot();
+        if (latest.version !== expectedVersion) throw modelsConfigConflict(expectedVersion, latest.version);
         renameSync(tmp, p);
       } catch (e) {
         try {
@@ -124,7 +140,12 @@ function compatibilityWarnings(config: unknown) {
 /** Blocking schema issues and non-blocking compatibility warnings, each omitted when empty. */
 function configDiagnostics(config: unknown) {
   const issues = inspectModelsConfig(config);
-  return { ...(issues.length ? { issues } : {}), ...compatibilityWarnings(config) };
+  return {
+    builtinChatProviders,
+    capabilities: { typedModelWrite: true, typedDraftTest: true },
+    ...(issues.length ? { issues } : {}),
+    ...compatibilityWarnings(config),
+  };
 }
 
 type ModelConfigHandlers = {
@@ -156,9 +177,12 @@ export const modelConfigHandlers = {
     if (typeof body.expectedVersion !== "string" || !body.expectedVersion) {
       throw new RpcError({ code: "BAD_REQUEST", message: "expectedVersion is required" });
     }
+    const versionBeforeValidation = readModelsFileSnapshot().version;
+    if (body.expectedVersion !== versionBeforeValidation)
+      throw modelsConfigConflict(body.expectedVersion, versionBeforeValidation);
     validateModelEditorConfig(config);
     // Editor removals use undefined; validate exactly the JSON that will be persisted, not those sentinels.
-    const persisted = JSON.parse(JSON.stringify(config)) as Record<string, unknown>;
+    const persisted = pruneClearedProviders(JSON.parse(JSON.stringify(config)));
     const issues = inspectModelsConfig(persisted);
     if (issues.length)
       throw new RpcError({
@@ -186,7 +210,11 @@ export const modelConfigHandlers = {
     const modelId = typeof body.model.id === "string" ? body.model.id.trim() : "";
     if (!modelId) return { ok: false, error: "Model ID is required" };
 
+    const type = body.model.type === undefined ? "chat" : body.model.type;
+    if (type !== "chat" && type !== "classifier" && type !== "image")
+      throw new RpcError({ code: "BAD_REQUEST", message: "Unknown model type" });
     let tempDir: string | undefined;
+    let modelRuntime: Awaited<ReturnType<typeof createDesktopModelRuntime>> | undefined;
     try {
       tempDir = mkdtempSync(path.join(tmpdir(), "pi-desktop-model-test-"));
       const modelsPath = path.join(tempDir, "models.json");
@@ -207,20 +235,19 @@ export const modelConfigHandlers = {
         "utf8",
       );
 
-      const modelRuntime = await createDesktopModelRuntime({ modelsPath, allowModelNetwork: false });
+      modelRuntime = await createDesktopModelRuntime({ modelsPath, allowModelNetwork: false });
       const loadError = modelRuntime.getError();
       if (loadError) return { ok: false, error: loadError };
 
-      const model = modelRuntime.getModel(providerName, modelId);
+      const model = modelRuntime.getModelOfType(type, providerName, modelId);
       if (!model) return { ok: false, error: `Model not found: ${providerName}/${modelId}` };
-
-      const auth = await modelRuntime.getAuth(model);
-      if (!auth) return { ok: false, error: `No authentication found for "${providerName}"` };
-
-      return await probeChatModel(modelRuntime, model, 20_000);
+      if (!(await modelRuntime.getAuth(model)))
+        return { ok: false, error: `No authentication found for "${providerName}"` };
+      return await testCatalogModel(modelRuntime, providerName, modelId, type, 20_000);
     } catch (e) {
       return { ok: false, error: e instanceof Error ? e.message : String(e) };
     } finally {
+      await modelRuntime?.dispose();
       if (tempDir) {
         try {
           rmSync(tempDir, { recursive: true, force: true });

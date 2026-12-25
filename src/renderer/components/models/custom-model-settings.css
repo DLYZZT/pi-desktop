@@ -314,3 +314,27 @@
     padding-right: 4px;
   }
 }
+
+.model-repair {
+  padding: 12px 18px;
+  overflow: auto;
+  max-height: 180px;
+  background: var(--warning-soft);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  line-height: 1.6;
+  flex-shrink: 0;
+}
+.model-repair > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: space-between;
+  margin-top: 6px;
+}
+.model-repair code {
+  overflow-wrap: anywhere;
+}
+.model-repair button {
+  flex-shrink: 0;
+}

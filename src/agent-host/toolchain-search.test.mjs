@@ -232,3 +232,37 @@ test("real bundled fd anchors paths at the selected root, preserves explicit rec
   const absolute = path.join(alias, "src", "*.ts").split(path.sep).join("/");
   assert.deepEqual(await matches(absolute, { path: alias }), ["src/a.ts"]);
 });
+
+test("find and grep preserve @, prefer the literal Unicode directory, and never traverse another spelling for a broken link", async (t) => {
+  if (process.platform === "win32") return t.skip("POSIX dangling symlink fixture");
+  const fd = path.join(path.dirname(bundledRipgrep), "fd");
+  if (!fs.existsSync(fd) || !fs.existsSync(bundledRipgrep)) return t.skip("bundled search tools not prepared");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-path-1110-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const ctx = ripgrepContext();
+  ctx.commands["search.fd"] = { ...command("search.fd", ""), executable: fd, argvPrefix: [] };
+  const [grep, find] = createDesktopSearchToolDefinitions(
+    root,
+    ctx,
+    new ToolchainRuntime({ platform: process.platform }),
+  );
+  for (const dir of ["src", "@src", "a b", "a　b", "c d", "e f"]) {
+    fs.mkdirSync(path.join(root, dir));
+    fs.writeFileSync(path.join(root, dir, dir + ".txt"), "needle");
+  }
+  fs.symlinkSync("gone", path.join(root, "e　f"));
+  for (const [tool, pattern] of [
+    [grep, "needle"],
+    [find, "*.txt"],
+  ]) {
+    for (const [dir, matched] of [
+      ["@src", "@src"],
+      ["a　b", "a　b"],
+      ["c　d", "c d"],
+    ]) {
+      const result = await tool.execute("id", { pattern, path: dir }, undefined, undefined, { cwd: root });
+      assert.ok(result.content[0].text.includes(matched + ".txt"));
+    }
+    await assert.rejects(tool.execute("id", { pattern, path: "e　f" }, undefined, undefined, { cwd: root }));
+  }
+});

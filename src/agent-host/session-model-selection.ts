@@ -10,14 +10,21 @@ import { radiusSelectionError, retiredRadiusSelection, retiredRadius, radiusAvai
 
 type Services = Awaited<ReturnType<typeof createDesktopAgentSessionServices>>;
 
-// The SDK exposes one diagnostic string for config, composition and transient catalog errors.
-function invalidConfig(error?: string): boolean {
-  return /^(?:Invalid models\.json schema|Failed to (?:parse|load) models\.json):/u.test(error ?? "");
-}
-
+import { AUTO_ROUTING_PROVIDER } from "../contract/model-settings";
+import { getModelConfigRevision } from "./model-config-revision";
+import { missingRoute } from "./auto-routing";
+import { localModelChoice } from "./new-session-default";
+import { brokenProviders, invalidConfig, assertProviderReady } from "./runtime-safety";
 /** A fallback is displayable, but cannot send a request until the user chooses a model. */
 export class SessionModelSelection {
   private notice?: ModelSelectionNotice;
+  // Renames are projected onto the new route before a live session reloads
+  // its catalog. Compare route targets only against the matching revision.
+  private catalogRevision = getModelConfigRevision();
+  catalogRefreshed(revision: number) {
+    this.catalogRevision = revision;
+  }
+  private runtime?: Services["modelRuntime"];
   private requested?: { provider: string; modelId: string };
   private trackBranch = false;
   private renamed = false;
@@ -30,6 +37,7 @@ export class SessionModelSelection {
   }
 
   prepare(services: Services, manager: SessionManager) {
+    this.runtime = services.modelRuntime;
     this.agentDir = services.agentDir;
     this.trackBranch = true;
     const saved = getBranchModelSelection(manager.getBranch(), (provider, id) =>
@@ -62,6 +70,32 @@ export class SessionModelSelection {
     };
     return this.renamed ? model : undefined;
   }
+  initialModel(services: Services, manager: SessionManager, explicit?: { provider: string; modelId: string }) {
+    const restored = this.prepare(services, manager);
+    const { modelRuntime: runtime, settingsManager: settings } = services;
+    if (explicit) {
+      assertProviderReady(runtime, explicit.provider);
+      const model = runtime.getModel(explicit.provider, explicit.modelId);
+      if (retiredRadiusSelection(explicit, (p, id) => runtime.getModel(p, id)))
+        throw radiusSelectionError(radiusAvailable(runtime.getAvailableSnapshot()));
+      if (!model || !runtime.hasConfiguredAuth(explicit.provider))
+        throw new RpcError({
+          code: "MODEL_SELECTION_REQUIRED",
+          message: "MODEL_SELECTION_REQUIRED: Select an available model before sending.",
+        });
+      this.selected(model);
+      return model;
+    }
+    if (restored || this.requested) return restored;
+    const { model, unavailable } = localModelChoice(runtime, settings);
+    if (!model && unavailable.length)
+      throw new RpcError({
+        code: "MODEL_SELECTION_REQUIRED",
+        message:
+          "MODEL_SELECTION_REQUIRED: No enabled model is available. Refresh the catalog or update enabled models.",
+      });
+    return model;
+  }
   finish(inner: AgentSessionLike, fallbackMessage?: string): void {
     const model = inner.model;
     if (
@@ -83,7 +117,7 @@ export class SessionModelSelection {
     )
       inner.sessionManager.appendModelChange("azure", inner.model.id);
     if (
-      fallbackMessage ||
+      (fallbackMessage && (this.requested || !inner.model)) ||
       (!this.renamed &&
         this.requested &&
         inner.model &&
@@ -97,14 +131,37 @@ export class SessionModelSelection {
       };
     this.snapshot(inner);
   }
-  snapshot(inner: AgentSessionLike): ModelSelectionNotice | undefined {
-    if (invalidConfig(inner.modelRuntime.getError?.())) {
+  snapshot(inner: AgentSessionLike, purpose: "user" | "direct" = "user"): ModelSelectionNotice | undefined {
+    if (invalidConfig(inner.modelRuntime)) {
       this.configRecoveryPending = true;
       return {
         requiresChoice: true,
         reason: "config-invalid",
         requested: this.requested,
         actual: inner.model ? { provider: inner.model.provider, modelId: inner.model.id } : undefined,
+      };
+    }
+    const failed = brokenProviders(inner.modelRuntime);
+    if (failed.some((id) => id === this.requested?.provider || id === inner.model?.provider)) {
+      this.configRecoveryPending = true;
+      return {
+        requiresChoice: true,
+        reason: "provider-invalid",
+        requested: this.requested,
+        actual: inner.model ? { provider: inner.model.provider, modelId: inner.model.id } : undefined,
+      };
+    }
+    if (
+      purpose === "user" &&
+      inner.model?.provider === AUTO_ROUTING_PROVIDER &&
+      this.runtime &&
+      this.catalogRevision === getModelConfigRevision() &&
+      missingRoute(this.runtime)
+    ) {
+      return {
+        requiresChoice: true,
+        reason: "route-unavailable",
+        actual: { provider: inner.model.provider, modelId: inner.model.id },
       };
     }
     if (this.configRecoveryPending)
@@ -135,8 +192,14 @@ export class SessionModelSelection {
       this.notice = { ...this.notice, requiresChoice: true, reason: "restore-fallback" };
     return { ...this.notice, actual: model ? { provider: model.provider, modelId: model.id } : undefined };
   }
-  assertReady(inner: AgentSessionLike): void {
-    const notice = this.snapshot(inner);
+  assertReady(inner: AgentSessionLike, purpose: "user" | "direct" = "user"): void {
+    const notice = this.snapshot(inner, purpose);
+    if (notice?.reason === "provider-invalid")
+      throw new RpcError({
+        code: "MODEL_CONFIG_INVALID",
+        message:
+          "MODEL_CONFIG_INVALID: The provider configuration is invalid. Repair models.json or choose a different provider.",
+      });
     if (notice?.reason === "config-invalid")
       throw new RpcError({
         code: "MODEL_CONFIG_INVALID",
@@ -144,15 +207,21 @@ export class SessionModelSelection {
           "MODEL_CONFIG_INVALID: models.json is invalid. All custom providers and overrides are inactive. Correct the configuration in Models settings and reload the session before sending.",
       });
     if (!notice?.requiresChoice) return;
+    if (notice.reason === "route-unavailable")
+      throw new RpcError({
+        code: "MODEL_SELECTION_REQUIRED",
+        message: "MODEL_SELECTION_REQUIRED: Review the unavailable Auto routing targets in model settings.",
+      });
     if (notice.reason === "radius-retired") throw radiusSelectionError(!!notice.radiusReplacementAvailable);
     const saved = notice.requested ? `${notice.requested.provider}/${notice.requested.modelId}` : "the saved model";
     const azureHint =
       notice.requested?.provider === LEGACY_AZURE_PROVIDER
         ? " Azure's provider ID is now azure; its Responses API ID remains azure-openai-responses."
         : "";
-    throw new Error(
-      `MODEL_SELECTION_REQUIRED: Could not safely restore ${saved}. Select a model explicitly before sending.${azureHint}`,
-    );
+    throw new RpcError({
+      code: "MODEL_SELECTION_REQUIRED",
+      message: `MODEL_SELECTION_REQUIRED: Could not safely restore ${saved}. Select a model explicitly before sending.${azureHint}`,
+    });
   }
   selected(_model: ModelLike): void {
     this.notice = undefined;
@@ -171,7 +240,7 @@ export class SessionModelSelection {
   }
   async restoreAfterConfigRepair(inner: AgentSessionLike): Promise<void> {
     await inner.modelRuntime.refresh?.({ allowNetwork: false });
-    if (invalidConfig(inner.modelRuntime.getError?.()) || this.notice?.reason === "azure-review") return;
+    if (invalidConfig(inner.modelRuntime) || this.notice?.reason === "azure-review") return;
     const model = this.requested && inner.modelRuntime.getModel(this.requested.provider, this.requested.modelId);
     // Missing models or failed authentication still require an explicit choice. Never unlock a fallback.
     if (!model || retiredRadius(model)) return;
@@ -184,7 +253,9 @@ export class SessionModelSelection {
       hidden: true,
       factory: (pi) => {
         pi.on("cache_warming_decision", (_event, ctx) => {
-          if (invalidConfig(ctx.modelRegistry.getError())) this.configRecoveryPending = true;
+          const runtime = this.runtime ?? ctx.modelRegistry;
+          if (invalidConfig(runtime)) this.configRecoveryPending = true;
+          if (ctx.model && brokenProviders(runtime).includes(ctx.model.provider)) return { action: "stop" };
           return this.configRecoveryPending || this.notice?.requiresChoice || retiredRadius(ctx.model)
             ? { action: "stop" }
             : undefined;

@@ -144,7 +144,18 @@ export function useSessionExtensionUi({
           close(request.id);
           break;
         case "notify":
-          addNotice({ id: request.id, message: request.message, type: request.notifyType ?? "info" });
+          addNotice({
+            id: request.id,
+            message:
+              request.notifyType === "warning" &&
+              request.message.startsWith("Your Radius membership credits have been used up.")
+                ? t(
+                    "modelRadiusSwitch",
+                    "Your Radius subscription credits are used up. This model is now using pay-as-you-go credits.",
+                  )
+                : request.message,
+            type: request.notifyType ?? "info",
+          });
           break;
         case "setStatus":
           if (runtimeDiagnosticKey.test(request.statusKey)) {
@@ -208,7 +219,7 @@ export function useSessionExtensionUi({
         }
       }
     },
-    [reportDiagnostic, addNotice, editor, getViewSignal, owns, runtimeGate, sessionIdRef, open, close],
+    [reportDiagnostic, addNotice, editor, getViewSignal, owns, runtimeGate, sessionIdRef, open, close, t],
   );
 
   useEffect(() => {

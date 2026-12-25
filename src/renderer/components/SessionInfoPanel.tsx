@@ -26,6 +26,13 @@ export function SessionInfoPanel({
   const { t, language } = useI18n();
   const presentation = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const sessionStats = presentation?.stats ?? null;
+  const billing = presentation?.billing;
+  const pool =
+    billing?.pool === "plan"
+      ? t("modelPoolPlan", "Subscription")
+      : billing?.pool === "payg"
+        ? t("modelPoolPayg", "Pay as you go")
+        : null;
   const contextUsage = presentation?.contextUsage ?? null;
   const activeRef = useRef(true);
   const copyRequestGate = useRef(new LatestRequestGate()).current;
@@ -153,6 +160,14 @@ export function SessionInfoPanel({
                 <line x1="12" y1="16" x2="12" y2="12" />
                 <line x1="12" y1="8" x2="12.01" y2="8" />
               </svg>
+              {pool && billing && (
+                <span
+                  title={billing.provider + "/" + billing.modelId}
+                  style={{ fontSize: 11, color: billing.pool === "payg" ? "var(--warning)" : "var(--text-muted)" }}
+                >
+                  {pool}
+                </span>
+              )}
               {!isMobile && tokenStats && tokenStats.total > 0 && (
                 <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
                   {fmt(tokenStats.total)} {t("tokens", "tokens")}
@@ -236,6 +251,7 @@ export function SessionInfoPanel({
                   ];
                   const ctx = contextUsage ?? sessionStats.contextUsage;
                   const extraTokenRows = [
+                    ...(pool && billing ? [[t("modelLastPool", "Last request"), pool + " · " + billing.modelId]] : []),
                     ...(sessionStats.cost > 0 ? [[t("usageCost", "Cost"), `$${sessionStats.cost.toFixed(4)}`]] : []),
                     ...(ctx?.contextWindow
                       ? [

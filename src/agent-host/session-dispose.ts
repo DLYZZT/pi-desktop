@@ -6,6 +6,7 @@ export async function disposeSdkSession(
   options: { abort?: boolean; reason?: string; timeoutMs?: number },
   detachMcp?: () => Promise<void>,
   flushHistory?: () => Promise<void>,
+  releaseRuntime?: () => Promise<void>,
 ) {
   const { abort = true, reason = "explicit", timeoutMs = 5000 } = options;
   async function attempt(label: string, action: () => unknown) {
@@ -23,6 +24,7 @@ export async function disposeSdkSession(
     return (finishing ??= Promise.all([
       attempt("dispose", () => (inner.dispose ? inner.dispose() : agent.dispose?.())),
       attempt("MCP detach", () => detachMcp?.()),
+      attempt("model runtime", () => releaseRuntime?.()),
     ]).then(() => attempt("history flush", () => flushHistory?.())));
   }
   let timer: ReturnType<typeof setTimeout> | undefined;

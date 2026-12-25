@@ -1,3 +1,4 @@
+import { pruneClearedProviders } from "@shared/model-overrides";
 import { RoutingSettings, AdvancedSettings } from "./models/ModelSettings";
 import { useState, useEffect, useCallback, useReducer, useRef } from "react";
 import { useIsMobile } from "@/hooks/useIsMobile";
@@ -5,6 +6,8 @@ import { useI18n } from "@/i18n";
 import { oauthProviderName } from "./models/provider-display";
 import {
   addModelTransition,
+  hasTypedModels,
+  repairTypedEntry,
   applyProviderNameDrafts,
   deleteProviderTransition,
   modelsConfigEditorReducer,
@@ -19,7 +22,7 @@ import {
   type ModelsJson,
   type ProviderEntry,
 } from "@/lib/models-config-state";
-import { call, getModelPreferences, setModelPreferences } from "@/lib/api-client";
+import { call, getModelPreferences, setModelPreferences, refreshModels } from "@/lib/api-client";
 import type {
   ModelPreferencesResult,
   ProviderStatus as OAuthProvider,
@@ -27,7 +30,7 @@ import type {
   AzureUpgradeReport,
   ModelsConfigIssue,
 } from "@contract/types";
-import { ProviderDetail, ModelDetail, ModelOverridesField } from "./models/ModelForms";
+import { ProviderDetail, ModelDetail, ProviderOverrides } from "./models/ModelForms";
 import { ProviderIcon } from "./models/ProviderIcon";
 import { CustomProviderTree } from "./models/CustomProviderTree";
 import "./models/custom-model-settings.css";
@@ -62,15 +65,25 @@ export function ModelsConfig({
     setModelFormValid(true);
     dispatchEditor({ type: "selection.set", selection: nextSelection });
   }, []);
+  const [capabilities, setCapabilities] = useState<import("@contract/types").ModelsConfigSnapshot["capabilities"]>();
+  const [builtinChatProviders, setBuiltinChatProviders] = useState<string[]>([]);
   const [configVersion, setConfigVersion] = useState<string | null>(null);
   const [savedConfigJson, setSavedConfigJson] = useState<string | null>(null);
   const pendingProviderRenames = useRef<Record<string, string>>({});
   const [azureUpgrade, setAzureUpgrade] = useState<AzureUpgradeReport>();
   const [configIssues, setConfigIssues] = useState<ModelsConfigIssue[]>([]);
   const [configWarnings, setConfigWarnings] = useState<ModelsConfigIssue[]>([]);
-  const visibleConfigWarnings = configWarnings.filter(
-    ({ openRouterImage }) => !openRouterImage || hasOpenRouterImageSetting(config, openRouterImage),
-  );
+  const repairs = configIssues.filter((issue) => issue.repair && repairTypedEntry(config, issue) !== config);
+  const visibleConfigWarnings = configWarnings.filter(({ openRouterImage: target }) => {
+    if (!target) return true;
+    if (
+      target.scope === "model" &&
+      (config.providers?.[target.provider]?.models?.[target.index]?.type === "image" ||
+        repairs.some((i) => i.provider === target.provider && i.repair?.index === target.index))
+    )
+      return false;
+    return hasOpenRouterImageSetting(config, target);
+  });
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -82,6 +95,7 @@ export function ModelsConfig({
   const [modelPreferences, setModelPreferencesState] = useState<ModelPreferencesResult | null>(null);
   const [modelPreferencesLoading, setModelPreferencesLoading] = useState(true);
   const [modelPreferencesSaving, setModelPreferencesSaving] = useState(false);
+  const [refreshingRefs, setRefreshingRefs] = useState(false);
   const [modelPreferencesError, setModelPreferencesError] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const addProviderButtonRef = useRef<HTMLButtonElement>(null);
@@ -166,6 +180,8 @@ export function ModelsConfig({
         config: normalized,
         selection: keys.length > 0 ? { type: "provider", name: keys[0] } : null,
       });
+      setCapabilities(snapshot.capabilities);
+      setBuiltinChatProviders(snapshot.builtinChatProviders ?? []);
       setConfigVersion(snapshot.version);
       setSavedConfigJson(JSON.stringify(normalized));
       pendingProviderRenames.current = {};
@@ -259,9 +275,10 @@ export function ModelsConfig({
         ? t("modelProviderNameReserved", "Provider name “{name}” is reserved.").replace("{name}", preparedNames.name)
         : t("modelProviderNameTaken", "Provider name “{name}” already exists.").replace("{name}", preparedNames.name);
 
+  const unsupported = hasTypedModels(config) && !capabilities?.typedModelWrite;
   const handleSave = async () => {
-    if (!configVersion || !modelFormValid || !preparedNames.ok) return;
-    const nextConfig = preparedNames.config;
+    if (unsupported || !configVersion || !modelFormValid || !preparedNames.ok) return;
+    const nextConfig = pruneClearedProviders(preparedNames.config);
     const pending = pendingProviderRenames.current;
     const renames = Object.fromEntries(
       Object.entries(pending).map(([from, to]) => [
@@ -305,6 +322,8 @@ export function ModelsConfig({
         setSaveError("Invalid models config save response");
       } else {
         setConfigVersion(result.version);
+        loadApiKeyProviders();
+        loadOAuthProviders();
         pendingProviderRenames.current = {};
         setSavedConfigJson(JSON.stringify(nextConfig));
         setConfigIssues([]);
@@ -318,6 +337,12 @@ export function ModelsConfig({
     } catch (error) {
       const conflict = error instanceof Error && "code" in error && error.code === "CONFLICT";
       setSaveConflict(conflict);
+      const detail = error instanceof Error && "detail" in error ? error.detail : undefined;
+      if (detail && typeof detail === "object" && "issues" in detail && Array.isArray(detail.issues)) {
+        setConfigIssues(detail.issues);
+        setSaveError(t("modelRepairBeforeSaving", "Review the highlighted fields before saving."));
+        return;
+      }
       setSaveError(
         conflict
           ? t(
@@ -333,11 +358,17 @@ export function ModelsConfig({
     }
   };
 
+  const unavailableDefault = modelPreferences?.unavailableDefault;
+  const replacement = modelPreferences?.retiredRadiusDefault ?? unavailableDefault;
+  const unavailable = modelPreferences?.unavailableRefs ?? [];
+  const blockedProviders =
+    modelPreferences?.unavailableProviders?.filter((id) => !configIssues.some((issue) => issue.provider === id)) ?? [];
   const providers = Object.entries(config.providers ?? {});
   const configDirty =
     savedConfigJson !== null &&
-    (JSON.stringify(config) !== savedConfigJson || Object.keys(providerNameDrafts).length > 0);
+    (!modelFormValid || JSON.stringify(config) !== savedConfigJson || Object.keys(providerNameDrafts).length > 0);
   const saveDisabled =
+    unsupported ||
     !modelFormValid ||
     !preparedNames.ok ||
     saving ||
@@ -354,16 +385,12 @@ export function ModelsConfig({
   const activeApiKey = apiKeyProviders.filter((p) => p.configured || p.storedAuthType === "api_key");
 
   const providerOverrides = (id: string) => (
-    <ModelOverridesField
+    <ProviderOverrides
       key={`${id}:${configVersion}`}
-      value={config.providers?.[id]?.modelOverrides}
+      provider={config.providers?.[id] ?? {}}
+      typedWrite={capabilities?.typedModelWrite}
       onValidityChange={setModelFormValid}
-      onChange={(modelOverrides) =>
-        setConfig((current) => ({
-          ...current,
-          providers: { ...current.providers, [id]: { ...current.providers?.[id], modelOverrides } },
-        }))
-      }
+      onChange={(p) => updateProvider(id, p)}
     />
   );
 
@@ -423,6 +450,8 @@ export function ModelsConfig({
       if (!provider) return null;
       return (
         <ProviderDetail
+          builtinChat={builtinChatProviders.includes(selection.name)}
+          typedWrite={capabilities?.typedModelWrite}
           key={`${selection.name}:${configVersion}`}
           name={selection.name}
           provider={provider}
@@ -450,6 +479,9 @@ export function ModelsConfig({
     if (!model) return null;
     return (
       <ModelDetail
+        builtinChat={builtinChatProviders.includes(selection.providerName)}
+        typedWrite={capabilities?.typedModelWrite}
+        typedTest={capabilities?.typedDraftTest}
         key={`${selection.providerName}-${selection.index}-${configVersion}`}
         providerName={selection.providerName}
         provider={provider}
@@ -549,12 +581,55 @@ export function ModelsConfig({
           )}
 
           <AzureUpgradeNotice report={azureUpgrade} />
-          {modelPreferences?.retiredRadiusDefault && (
+          {!!(unavailable.length || unavailableDefault) && (
+            <section className="model-repair" role="status">
+              {t("modelMissingRefresh", "Some models are unavailable. Refresh the catalog or update your selection.")}{" "}
+              <button
+                type="button"
+                className="btn"
+                disabled={refreshingRefs}
+                onClick={async () => {
+                  setRefreshingRefs(true);
+                  try {
+                    const result = await refreshModels(cwd ?? undefined, "review_" + crypto.randomUUID());
+                    await loadModelPreferences();
+                    onChanged?.();
+                    if (result.catalog.warnings.length)
+                      setModelPreferencesError(
+                        t(
+                          "modelRefreshPartial",
+                          "Some providers could not refresh. Check your credentials and try again.",
+                        ),
+                      );
+                  } catch {
+                    setModelPreferencesError(
+                      t(
+                        "modelRefreshPartial",
+                        "Some providers could not refresh. Check your credentials and try again.",
+                      ),
+                    );
+                  } finally {
+                    setRefreshingRefs(false);
+                  }
+                }}
+              >
+                {t("modelReviewRefresh", "Refresh catalog")}
+              </button>
+              {unavailable.length > 0 && (
+                <div>
+                  <code>{unavailable.join(", ")}</code>
+                </div>
+              )}
+              {modelPreferencesError && <p role="alert">{modelPreferencesError}</p>}
+            </section>
+          )}
+          {modelPreferences && replacement && (
             <RadiusDefaultNotice
-              key={JSON.stringify([cwd, modelPreferences.retiredRadiusDefault])}
+              key={JSON.stringify([cwd, replacement])}
               cwd={cwd ?? undefined}
               preferences={modelPreferences}
-              retired={modelPreferences.retiredRadiusDefault}
+              retired={replacement}
+              previous={unavailableDefault}
               onSaved={(result) => {
                 setModelPreferencesState(result);
                 onChanged?.();
@@ -562,15 +637,64 @@ export function ModelsConfig({
               onReload={loadModelPreferences}
             />
           )}
-          {configIssues.length > 0 && (
+          {blockedProviders.length > 0 && (
+            <section className="model-repair" role="alert">
+              <strong>{blockedProviders.join(", ")}</strong>{" "}
+              {t(
+                "modelProviderInvalid",
+                "Provider settings could not be applied. Repair the configuration or choose another provider.",
+              )}
+            </section>
+          )}
+          {unsupported && (
+            <div role="alert">{t("modelHostTooOld", "Update the desktop host before editing typed models.")}</div>
+          )}
+          {repairs.length > 0 && capabilities?.typedModelWrite && (
+            <section className="model-repair" role="alert">
+              <strong>{t("modelRepairTitle", "Review model types before sending")}</strong>
+              <p>
+                {t(
+                  "modelRepairNote",
+                  "Use Pi 1.11.0 or newer in every shared CLI. Apply changes to the draft, then save to back up and replace models.json. Decision models require a context window.",
+                )}
+              </p>
+              {repairs.map((issue) => {
+                const fix = issue.repair;
+                if (!fix || !issue.provider) return null;
+                const provider = issue.provider;
+                return (
+                  <div key={issue.path}>
+                    <code>
+                      {provider}/{fix.modelId} · chat → {fix.type} · {fix.api}
+                    </code>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => {
+                        setConfig((current) => repairTypedEntry(current, issue));
+                        setSelection({ type: "model", providerName: provider, index: fix.index });
+                      }}
+                    >
+                      {t("modelApplyToDraft", "Apply to draft")}
+                    </button>
+                  </div>
+                );
+              })}
+            </section>
+          )}
+          {configIssues.some((i) => !i.repair) && (
             <ConfigIssueList
               role="alert"
               color="var(--error, #f87171)"
-              intro={t(
-                "modelConfigInvalidInSettings",
-                "The saved models.json is invalid. All custom providers and overrides are inactive. Correct the editable fields here; for other fields, edit models.json manually and reload the disk version. Reload the session after repairing the configuration.",
-              )}
-              items={configIssues}
+              intro={
+                configIssues.some((i) => i.code && i.code !== "MODEL_SCHEMA")
+                  ? t("modelReviewConflicts", "Review the affected provider before sending.")
+                  : t(
+                      "modelConfigInvalidInSettings",
+                      "The saved models.json is invalid. All custom providers and overrides are inactive. Correct the editable fields here; for other fields, edit models.json manually and reload the disk version. Reload the session after repairing the configuration.",
+                    )
+              }
+              items={configIssues.filter((i) => !i.repair)}
             />
           )}
           {visibleConfigWarnings.length > 0 && (
@@ -578,15 +702,17 @@ export function ModelsConfig({
               role="status"
               color="var(--warning)"
               intro={
-                configIssues.length > 0
-                  ? t(
-                      "modelConfigCompatibilityWarningsAfterRepair",
-                      "After repairing the configuration above, also review these settings; they may not work with the current Pi runtime.",
-                    )
-                  : t(
-                      "modelConfigCompatibilityWarnings",
-                      "These settings are valid and remain active, but may not work with the current Pi runtime. Review them before relying on these providers.",
-                    )
+                visibleConfigWarnings.every((w) => w.code === "MODEL_DUPLICATE")
+                  ? t("modelDuplicateHint", "Review duplicate IDs. Saving other changes is allowed.")
+                  : configIssues.length > 0
+                    ? t(
+                        "modelConfigCompatibilityWarningsAfterRepair",
+                        "After repairing the configuration above, also review these settings; they may not work with the current Pi runtime.",
+                      )
+                    : t(
+                        "modelConfigCompatibilityWarnings",
+                        "These settings are valid and remain active, but may not work with the current Pi runtime. Review them before relying on these providers.",
+                      )
               }
               items={visibleConfigWarnings}
               onReviewImage={(target) => setConfig((current) => reviewOpenRouterImageApi(current, target))}
@@ -967,6 +1093,17 @@ function ConfigIssueList({
                     </button>
                   )}
                 </>
+              ) : item.code === "MODEL_DUPLICATE" ? (
+                t("modelDuplicateId", "Duplicate ID within this type. The last definition takes effect.")
+              ) : item.code === "MODEL_API_REQUIRED" ? (
+                t("modelApiRequired", "Specify an API for this model.")
+              ) : item.code === "MODEL_BASE_URL_REQUIRED" ? (
+                t("modelBaseUrlRequired", "Specify a base URL for this provider or model.")
+              ) : item.code === "PROVIDER_CONFIG_INVALID" ? (
+                t(
+                  "modelProviderInvalid",
+                  "Provider settings could not be applied. Repair the configuration or choose another provider.",
+                )
               ) : (
                 item.message
               )}

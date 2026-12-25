@@ -57,8 +57,10 @@ extraResources:
     to: herdr/runtime-catalog.json
 
 mac:
-  # ${platform} expands to the build host, so every target names its own prebuild.
+  # Include a fixed file: an exclusion-only platform matcher defaults to **/*
+  # in addition to the inherited root FileSet. Keep only this target's prebuild.
   files:
+    - package.json
     - "!node_modules/node-pty/prebuilds/!(darwin-${arch})/**"
   extraResources:
     - from: build/toolchains/core/darwin-${arch}
@@ -82,8 +84,10 @@ mac:
   artifactName: Pi-Agent-Desktop-${version}-${arch}.${ext}
 
 win:
-  # ${platform} expands to the build host, so every target names its own prebuild.
+  # Include a fixed file: an exclusion-only platform matcher defaults to **/*
+  # in addition to the inherited root FileSet. Keep only this target's prebuild.
   files:
+    - package.json
     - "!node_modules/node-pty/prebuilds/!(win32-${arch})/**"
   extraResources:
     - from: out/native/windows-managed-process-helper
@@ -112,8 +116,10 @@ nsis:
   shortcutName: Pi Agent Desktop
 
 linux:
-  # ${platform} expands to the build host, so every target names its own prebuild.
+  # Include a fixed file: an exclusion-only platform matcher defaults to **/*
+  # in addition to the inherited root FileSet. Keep only this target's prebuild.
   files:
+    - package.json
     - "!node_modules/node-pty/prebuilds/!(linux-${arch})/**"
   extraResources:
     - from: build/toolchains/core/linux-${arch}

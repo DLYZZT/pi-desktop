@@ -29,7 +29,9 @@ export function CustomProviderTree({
       .map((model, index) => ({ model, index }))
       .filter(
         ({ model }) =>
-          !search || providerMatches || (model.id + " " + (model.name ?? "")).toLocaleLowerCase().includes(search),
+          !search ||
+          providerMatches ||
+          ((model.type ?? "chat") + " " + model.id + " " + (model.name ?? "")).toLocaleLowerCase().includes(search),
       );
     return !search || providerMatches || models.length ? [{ name, provider, models }] : [];
   });
@@ -107,7 +109,16 @@ export function CustomProviderTree({
                       onClick={() => onSelect({ type: "model", providerName: name, index })}
                     >
                       <span>{label}</span>
-                      {prefix && <small>{prefix}</small>}
+                      {model.type && model.type !== "chat" ? (
+                        <small>
+                          {model.type === "classifier"
+                            ? t("modelDecision", "Decision")
+                            : t("modelImageGeneration", "Image generation")}
+                          {prefix ? " · " + prefix : ""}
+                        </small>
+                      ) : (
+                        prefix && <small>{prefix}</small>
+                      )}
                     </button>
                   );
                 })}

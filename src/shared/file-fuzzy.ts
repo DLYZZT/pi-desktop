@@ -1,9 +1,9 @@
 // Pure helpers for the chat input's @ file autocomplete. Mirrors the pi TUI's
 // behavior: @ triggers at line start or after whitespace, entries are ranked
-// with the TUI's scoreEntry ladder, and completions insert "@relative/path ".
+// with the TUI's scoreEntry ladder, and only the selected path reaches the prompt.
 
 export interface AtQueryMatch {
-  /** Index of the "@" character in the text */
+  /** Start of the replacement range in the text */
   start: number;
   /** Text typed after the "@" (quotes stripped); may be empty */
   query: string;
@@ -146,33 +146,30 @@ export interface AtInsertion {
   cursorOffset: number;
 }
 
-/**
- * Replacement for the @token when a suggestion is confirmed. Mirrors the
- * TUI's buildCompletionValue/applyCompletion:
- * - Files close the token: "@path " (quoted when the path contains spaces),
- *   caret after the trailing space.
- * - Directories keep the menu open for drill-down: "@dir/" with no trailing
- *   space. Quoted directories are inserted CLOSED (@"my dir/") with the caret
- *   placed before the closing quote, so both further typing and manual
- *   completion keep the token well-formed.
- */
-export function buildAtInsertText(entryPath: string, isDir: boolean, forceQuotes = false): AtInsertion {
-  const p = isDir ? `${entryPath}/` : entryPath;
-  const needsQuotes = forceQuotes || p.includes(" ");
-  if (isDir) {
-    const text = needsQuotes ? `@"${p}"` : `@${p}`;
-    return { text, cursorOffset: needsQuotes ? text.length - 1 : text.length };
-  }
-  const text = needsQuotes ? `@"${p}" ` : `@${p} `;
-  return { text, cursorOffset: text.length };
+/** Track an accepted directory without retaining the trigger in the prompt. */
+export interface DirectoryCompletion {
+  before: string;
+  prefix: string;
+  quoted: boolean;
 }
 
-/**
- * Closed @mention for one-shot inserts (e.g. the file explorer's @ button).
- * Unlike buildAtInsertText there is no drill-down: directories are closed
- * too, with a trailing "/" and a trailing space.
- */
+export function activePathQuery(text: string, directory?: DirectoryCompletion): AtQueryMatch | null {
+  if (directory && text.startsWith(directory.before + directory.prefix)) {
+    const { before, quoted } = directory;
+    const query = text.slice(before.length + Number(quoted));
+    if (!(quoted ? /["\n]/ : /[\s"]/).test(query))
+      return { start: before.length, query: query.replace(/^\.\/(?=[@!])/u, ""), quoted };
+  }
+  return extractAtQuery(text);
+}
+
+export function buildAtInsertText(entryPath: string, isDir: boolean, forceQuotes = false): AtInsertion {
+  const path = (/^[!@]/u.test(entryPath) ? "./" : "") + entryPath + (isDir ? "/" : "");
+  const quoted = forceQuotes || /[\s"]/.test(path);
+  const text = (quoted ? JSON.stringify(path) : path) + (isDir ? "" : " ");
+  return { text, cursorOffset: text.length - Number(isDir && quoted) };
+}
+
 export function buildAtMentionText(entryPath: string, isDir: boolean): string {
-  const p = isDir ? `${entryPath}/` : entryPath;
-  return p.includes(" ") ? `@"${p}" ` : `@${p} `;
+  return buildAtInsertText(entryPath, isDir).text + (isDir ? " " : "");
 }

@@ -1,3 +1,4 @@
+import { useAgentReconciliation } from "./useAgentReconciliation";
 import { sessionModelForDisplay, sessionStatsForDisplay } from "@shared/session-model-display";
 import type { ThinkingLevelOption } from "@shared/thinking-levels";
 import { useState, useCallback, useRef, useEffect, useLayoutEffect, useReducer } from "react";
@@ -153,6 +154,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const isNew = session === null && newSessionCwd !== null;
 
   const sessionIdRef = useRef<string | null>(session?.id ?? null);
+  const [billing, setBilling] = useState<SessionRuntimeState["billing"]>(null);
+  const [recentCompaction, setRecentCompaction] = useState(false);
   const [runtimeGate] = useState(() => new SessionRuntimeGate());
   const agentRunningRef = useRef(false);
   const agentAbortedRef = useRef(false);
@@ -269,6 +272,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const applyRuntimeSnapshot = useCallback(
     (snapshot: SessionDetail["agentState"], ticket: RuntimeSnapshotTicket) => {
       const liveState = snapshot?.state;
+      if (snapshot && runtimeGate.accept(ticket, "billing")) setBilling(liveState?.billing ?? null);
       if (liveState) {
         if (liveState.agentSettled && runtimeGate.isCurrent(ticket, "run"))
           agentAbortedRef.current = liveState.agentSettled.aborted;
@@ -383,6 +387,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     sessionId: sessionIdRef.current,
     info: data?.info ?? session,
     stats: sessionStats,
+    billing,
     contextUsage,
   });
 
@@ -581,30 +586,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     [applyRuntimeSnapshot, finishPromptWithoutStream, isActive, runtimeGate],
   );
 
-  // Recovery net for missed stream events: while the agent is running, verify
-  // against the server periodically and whenever the tab returns to the
-  // foreground or the network comes back.
-  useEffect(() => {
-    if (!agentRunning) return;
-    const reconcile = () => {
-      // Read the ref on every tick: for brand-new sessions the id is
-      // assigned only after ensure_session returns.
-      const sid = sessionIdRef.current;
-      if (sid) void reconcileAgentState(sid);
-    };
-    const onVisible = () => {
-      if (document.visibilityState === "visible") reconcile();
-    };
-    const interval = setInterval(reconcile, AGENT_STATE_RECONCILE_MS);
-    document.addEventListener("visibilitychange", onVisible);
-    window.addEventListener("online", reconcile);
-    return () => {
-      clearInterval(interval);
-      document.removeEventListener("visibilitychange", onVisible);
-      window.removeEventListener("online", reconcile);
-    };
-  }, [agentRunning, reconcileAgentState]);
-
+  useAgentReconciliation(agentRunning, sessionIdRef, reconcileAgentState, AGENT_STATE_RECONCILE_MS);
   useEffect(() => {
     agentRunningRef.current = agentRunning;
   }, [agentRunning]);
@@ -711,9 +693,16 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           }
           break;
         }
+        case "billing_changed":
+          runtimeGate.touch("billing");
+          setBilling(event.billing as SessionRuntimeState["billing"]);
+          break;
         case "auto_compaction_end":
         case "compaction_end":
-          if (!event.errorMessage && !event.aborted && sessionIdRef.current) void loadSession(sessionIdRef.current);
+          if (!event.errorMessage && !event.aborted && sessionIdRef.current) {
+            setRecentCompaction(true);
+            void loadSession(sessionIdRef.current);
+          }
           break;
         case "extension_ui_request":
           handleExtensionUiRequest(event as ExtensionUiRequest);
@@ -974,12 +963,18 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       await loadSession(sid, true);
     } catch (e) {
       if (!ownsView()) return;
-      dispatchTurn({ type: "compaction-error", error: e instanceof Error ? e.message : String(e) });
+      const message = e instanceof Error ? e.message : String(e);
+      dispatchTurn({
+        type: "compaction-error",
+        error: message.includes("Nothing to compact (session too small)")
+          ? t("modelNothingToCompact", "This conversation is still too short to compact.")
+          : message,
+      });
       dispatchTurn({ type: "compaction-result", result: null });
     } finally {
       if (ownsView()) dispatchTurn({ type: "compaction-state", isCompacting: false });
     }
-  }, [captureCommandView, isCompacting, loadSession, runtimeGate]);
+  }, [captureCommandView, isCompacting, loadSession, runtimeGate, t]);
 
   const handleBuiltinSlashCommand = useCallback(
     async (text: string): Promise<BuiltinSlashCommandResult> => {
@@ -1324,6 +1319,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   return {
     // State
+    recentCompaction,
     onEditorDraftChange: editor.publish,
     sessionId: sessionIdRef.current,
     data,

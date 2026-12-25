@@ -87,7 +87,7 @@ The workspace and key settings. Click an image to view it at full size.
 - Inspect tool calls, execution progress, and context compaction status
 - Queue messages and use Steer or Follow-up interaction modes
 - Quickly switch models, reasoning levels, tool presets, and notification sounds
-- Attach images, run slash commands, and reference project files with `@`
+- Use image attachments, slash commands and `@` file completion. Browse directories and insert the actual path, preserving literal `@` characters and Unicode spaces
 - Keep chat and composer content aligned to one reading width, with a mouse- and keyboard-resizable file panel that remembers its width
 
 ### Session tools and execution history
@@ -147,14 +147,18 @@ Managed background processes support macOS, Linux, and Windows 11 x64. Windows A
 - On main, new Windows sessions default to PowerShell; choose Bash in Settings → General → Default Agent shell.
 - Prefer the local model directory when sessions start; explicitly refresh the remote directory when needed while preserving cached models across offline, timeout, or partial-provider failures
 - Use API keys, subscriptions, or OAuth as supported by each provider, with guided credential setup, confirmation before replacing existing credentials, and migration of older Azure configuration
+- Choose chat, decision or image generation when adding a custom model. The same ID can have separate overrides and tests for each type. Tests make real requests and may incur charges. Upgrade any CLI sharing `models.json` to Pi 1.11.0 before saving these types
+- Clear the last override without disabling the built-in provider. Duplicate IDs within one model type show a warning and the last definition wins. Custom models need a usable API and endpoint, either declared or inherited
+- Shared CLI model filters accept shorthand such as `sonnet`, case differences and globs. A missing full `provider/id` never resolves to a similar model. Completion inserts root names such as `./@types/global.d.ts` as explicit relative paths
+- Refresh the catalog and reselect unavailable models. Only an explicit refresh can supply a Radius recommendation. Manual choices and history take priority. Session info shows the last confirmed credit pool and warns on a switch to pay-as-you-go
 - Configure sampling parameters, sampling by thinking level, image/request input limits, and per-model overrides; select `max` reasoning on models that support it
 - Adjust automatic compaction, token reserves, retries, timeouts, and SSE/WebSocket transport in Settings → Models → Advanced model settings; these global Pi settings are shared with the CLI and require reloading existing sessions to take effect
 - Detect external configuration changes when saving model and advanced settings to avoid overwriting edits made through the CLI or an editor
 - Search for, install, and configure Skills; normal installs keep npm's default concurrency, with one isolated-cache retry for network, timeout, or cache-lock failures
 - Manage Plugins while continuing to use the Pi Agent extension ecosystem
-- Search by name, full ID, or source label in the chat picker and Settings → Models. Stars are local to Desktop and leave defaults and enabled models unchanged. If you used Radius `balanced`, choose a replacement in Models and in any affected Auto routes. Existing transcripts are preserved.
+- Search by name, full ID, compact model number (such as `opus56`), or source label in the chat picker and Settings → Models. Stars are local to Desktop and leave defaults and enabled models unchanged. If you used Radius `balanced`, choose a replacement in Models and in any affected Auto routes. Existing transcripts are preserved.
 
-On the development branch, run `npm run check:models-config` for a read-only configuration preflight. Invalid fields disable the whole custom configuration; Models settings preserve its content for repair. OpenRouter's personalized catalog shares the Pi CLI cache without credential or endpoint partitioning. With different credentials, especially offline, the list may reflect another runtime; it is not proof of authorization for the current key.
+On the development branch, run `npm run check:models-config` for a read-only configuration preflight. Invalid file structure blocks requests. If only one provider fails to load, Desktop isolates that provider. Review legacy entries, apply repairs to the draft and save to create a `models.json.bak` backup. OpenRouter's personalized catalog shares the Pi CLI cache without credential or endpoint partitioning. With different credentials, especially offline, the list may reflect another runtime; it is not proof of authorization for the current key.
 
 ### Auto virtual model and routing
 
@@ -162,7 +166,7 @@ Enable Auto in Settings → Models → Auto routing, choose a fast model, a capa
 
 - Route by thinking level: `high` and above use the capable model, while lower levels use the fast model; alternatively, configure a decision model to judge the complexity of each new user request
 - Choose a model once per new user turn and keep it for tool continuations; optionally try the other configured model on an automatic retry
-- Decision requests add latency and usage, and failure or unavailability falls back to the capable model; actual model usage is included in session totals
+- Reselect missing routing targets before starting a new turn. Tool continuations reuse the available physical model even if the decision service goes offline. A transient failure of a configured decision request still falls back to the capable model. Actual usage is included in session totals
 - Show the last actual model and thinking level beside **Auto** below the composer, with usage also available by actual model
 
 Routing changes take effect in new or reloaded sessions, or when Auto is selected again.
@@ -209,7 +213,7 @@ Generated images appear in final replies and remain viewable when session histor
 
 The latest stable version is [v0.9.0](https://github.com/DLYZZT/pi-desktop/releases/tag/v0.9.0), with builds for macOS Apple Silicon and Intel, Windows x64, and Linux x64.
 
-Version 0.9.0 bundles Pi Coding Agent 1.10.0 and Herdr 0.9.5. The right-side Terminal panel can manage local shells and Herdr Agents together, restore tabs by project, start a locally installed Agent from the current directory, and keep observation read-only until you explicitly take control. To build locally, [run from source](#run-locally).
+The current source bundles Pi Coding Agent 1.11.0 and Herdr 0.9.5. The published 0.9.0 build includes Pi 1.10.0. The right-side Terminal panel can manage local shells and Herdr Agents together, restore tabs by project, start a locally installed Agent from the current directory, and keep observation read-only until you explicitly take control. To build locally, [run from source](#run-locally).
 
 Regular users do not need to install the Pi CLI, Pi Coding Agent, Node.js, or npm just to use the Agent. When a Skill, Plugin, or Agent script needs additional developer tools, the application first reuses healthy system installations and can install private runtimes after explicit user confirmation.
 
