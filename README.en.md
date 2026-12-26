@@ -16,7 +16,7 @@ Local-first · No internal server · Cross-platform
 
 **English** · [简体中文](./README.md)
 
-[Download v0.9.0](https://github.com/DLYZZT/pi-desktop/releases/tag/v0.9.0) · [Screenshots](#screenshots) · [Features](#features) · [Quick start](#quick-start) · [Architecture](#architecture) · [Changelog](https://github.com/DLYZZT/pi-desktop/releases) · [Roadmap](#roadmap)
+[Download v1.0.0](https://github.com/DLYZZT/pi-desktop/releases/tag/v1.0.0) · [Screenshots](#screenshots) · [Features](#features) · [Quick start](#quick-start) · [Architecture](#architecture) · [Changelog](https://github.com/DLYZZT/pi-desktop/releases) · [Roadmap](#roadmap)
 
 </div>
 
@@ -159,7 +159,7 @@ Managed background processes support macOS, Linux, and Windows 11 x64. Windows A
 - Manage Plugins while continuing to use the Pi Agent extension ecosystem
 - Search by name, full ID, compact model number (such as `opus56`), or source label in the chat picker and Settings → Models. Stars are local to Desktop and leave defaults and enabled models unchanged. If you used Radius `balanced`, choose a replacement in Models and in any affected Auto routes. Existing transcripts are preserved.
 
-On the development branch, run `npm run check:models-config` for a read-only configuration preflight. Invalid file structure blocks requests. If only one provider fails to load, Desktop isolates that provider. Review legacy entries, apply repairs to the draft and save to create a `models.json.bak` backup. OpenRouter's personalized catalog shares the Pi CLI cache without credential or endpoint partitioning. With different credentials, especially offline, the list may reflect another runtime; it is not proof of authorization for the current key.
+When running from source, use `npm run check:models-config` for a read-only configuration preflight. Invalid file structure blocks requests. If only one provider fails to load, Desktop isolates that provider. Review legacy entries, apply repairs to the draft and save to create a `models.json.bak` backup. OpenRouter's personalized catalog shares the Pi CLI cache without credential or endpoint partitioning. With different credentials, especially offline, the list may reflect another runtime; it is not proof of authorization for the current key.
 
 ### Auto virtual model and routing
 
@@ -212,9 +212,9 @@ Generated images appear in final replies and remain viewable when session histor
 
 ### Use a desktop build
 
-The latest stable version is [v0.9.0](https://github.com/DLYZZT/pi-desktop/releases/tag/v0.9.0), with builds for macOS Apple Silicon and Intel, Windows x64, and Linux x64.
+The latest stable version is [v1.0.0](https://github.com/DLYZZT/pi-desktop/releases/tag/v1.0.0), with builds for macOS Apple Silicon and Intel, Windows x64, and Linux x64.
 
-The current source bundles Pi Coding Agent 1.11.0 and Herdr 0.9.5. The published 0.9.0 build includes Pi 1.10.0. The right-side Terminal panel can manage local shells and Herdr Agents together, restore tabs by project, start a locally installed Agent from the current directory, and keep observation read-only until you explicitly take control. To build locally, [run from source](#run-locally).
+Version 1.0.0 bundles Pi Coding Agent 1.11.0 and Herdr 0.9.5. The right-side Terminal panel can manage local shells and Herdr Agents together, restore tabs by project, start a locally installed Agent from the current directory, and keep observation read-only until you explicitly take control. To build locally, [run from source](#run-locally).
 
 Regular users do not need to install the Pi CLI, Pi Coding Agent, Node.js, or npm just to use the Agent. When a Skill, Plugin, or Agent script needs additional developer tools, the application first reuses healthy system installations and can install private runtimes after explicit user confirmation.
 

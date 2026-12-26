@@ -16,7 +16,7 @@
 
 [English](./README.en.md) · **简体中文**
 
-[下载 v0.9.0](https://github.com/DLYZZT/pi-desktop/releases/tag/v0.9.0) · [截图](#应用截图) · [功能](#核心能力) · [快速开始](#快速开始) · [架构](#架构设计) · [变更记录](https://github.com/DLYZZT/pi-desktop/releases) · [路线图](#路线图)
+[下载 v1.0.0](https://github.com/DLYZZT/pi-desktop/releases/tag/v1.0.0) · [截图](#应用截图) · [功能](#核心能力) · [快速开始](#快速开始) · [架构](#架构设计) · [变更记录](https://github.com/DLYZZT/pi-desktop/releases) · [路线图](#路线图)
 
 </div>
 
@@ -159,7 +159,7 @@
 - 管理 Plugins，并沿用 Pi Agent 的扩展体系
 - 在聊天选模和“设置 → 模型”中按名称、完整 ID 或来源标签搜索，也可输入 `opus56` 查找 Opus 5.6。星标收藏只存于桌面，不改变默认模型和启用范围。若此前使用 Radius 的 `balanced`，请在模型设置和 Auto 路由中分别重选。已有会话保留原记录。
 
-开发分支的模型配置可先运行 `npm run check:models-config` 只读预检；文件格式无效时暂停发送。单一供应商装配失败时隔离该供应商。旧图像和决策配置可先查看修复预览、应用到草稿，确认保存后原文件备份为 `models.json.bak`。OpenRouter 的个性化目录与 Pi CLI 共享缓存，不按 key 或 endpoint 分区；不同凭据交替使用、特别是离线启动时，列表可能来自另一个运行环境，不能将缓存目录视为当前 key 已获授权。
+从源码运行时，可用 `npm run check:models-config` 只读预检；文件格式无效时暂停发送。单一供应商装配失败时隔离该供应商。旧图像和决策配置可先查看修复预览、应用到草稿，确认保存后原文件备份为 `models.json.bak`。OpenRouter 的个性化目录与 Pi CLI 共享缓存，不按 key 或 endpoint 分区；不同凭据交替使用、特别是离线启动时，列表可能来自另一个运行环境，不能将缓存目录视为当前 key 已获授权。
 
 ### Auto 虚拟模型与自动路由
 
@@ -212,9 +212,9 @@
 
 ### 使用桌面安装包
 
-最新稳定版为 [v0.9.0](https://github.com/DLYZZT/pi-desktop/releases/tag/v0.9.0)，提供 macOS Apple Silicon / Intel、Windows x64 和 Linux x64 安装包。
+最新稳定版为 [v1.0.0](https://github.com/DLYZZT/pi-desktop/releases/tag/v1.0.0)，提供 macOS Apple Silicon / Intel、Windows x64 和 Linux x64 安装包。
 
-当前源码内置 Pi Coding Agent 1.11.0 和 Herdr 0.9.5（已发布的 v0.9.0 内置 Pi 1.10.0）。右侧“终端”面板可以同时管理本地 Shell 与 Herdr Agent，支持按项目恢复标签、从当前目录启动本机 Agent、只读观察和显式接管。也可按下方步骤[从源码运行](#本地运行)。
+v1.0.0 内置 Pi Coding Agent 1.11.0 和 Herdr 0.9.5。右侧“终端”面板可以同时管理本地 Shell 与 Herdr Agent，支持按项目恢复标签、从当前目录启动本机 Agent、只读观察和显式接管。也可按下方步骤[从源码运行](#本地运行)。
 
 普通用户使用 Agent 本身无需单独安装 Pi CLI、Pi Coding Agent、Node.js 或 npm；安装桌面应用并配置模型提供商后即可使用。Skills、Plugins 或 Agent 脚本需要额外开发工具时，应用会优先复用健康的系统安装，也可以在用户确认后安装应用私有运行时。
 
