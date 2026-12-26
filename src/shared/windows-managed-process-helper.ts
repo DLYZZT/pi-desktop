@@ -48,7 +48,7 @@ function validManifest(value: unknown): value is HelperManifest {
     manifest.schemaVersion === 1 &&
     manifest.protocolVersion === 1 &&
     typeof manifest.buildId === "string" &&
-    /^pimpd-0\.\d+\.\d+-p1-[a-f0-9]{7,12}$/u.test(manifest.buildId) &&
+    /^pimpd-(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}-p1-[a-f0-9]{7,12}$/u.test(manifest.buildId) &&
     manifest.arch === "x64" &&
     (manifest.provenance === "windows-native-dev" || manifest.provenance === "release-authoritative") &&
     manifest.file === "pi-managed-process-helper.exe" &&

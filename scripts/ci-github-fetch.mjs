@@ -29,14 +29,20 @@ export function createGithubReleaseFetch(fetchImpl, options = {}) {
     }
   }
   return async (input, init = {}) => {
+    const method = String(init.method ?? input?.method ?? "GET").toUpperCase();
+    if (method !== "GET" && method !== "HEAD") return fetchImpl(input, init);
+    const url = typeof input === "string" || input instanceof URL ? String(input) : input.url;
+    // Pinned license files are raw downloads. Retry transport failures only;
+    // keep the caller's headers, redirect policy and integrity checks intact.
+    if (url?.startsWith("https://raw.githubusercontent.com/")) {
+      return request(input, { ...init, signal: init.signal ?? input?.signal });
+    }
     let asset;
     try {
-      asset = githubReleaseAsset(typeof input === "string" || input instanceof URL ? String(input) : input.url);
+      asset = githubReleaseAsset(url);
     } catch {
       return fetchImpl(input, init);
     }
-    const method = String(init.method ?? input?.method ?? "GET").toUpperCase();
-    if (method !== "GET" && method !== "HEAD") return fetchImpl(input, init);
     const callerSignal = init.signal ?? input?.signal;
     const signal = globalThis.AbortSignal.any([
       ...(callerSignal ? [callerSignal] : []),

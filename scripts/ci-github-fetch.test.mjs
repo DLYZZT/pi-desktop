@@ -126,6 +126,24 @@ test("CI fetch observes caller cancellation before any request", async () => {
   await assert.rejects(fetch(assetUrl, { signal: controller.signal }), /fixture cancellation/);
 });
 
+test("CI retries transient raw license responses without adding the GitHub token or changing redirect policy", async () => {
+  const url = new URL("https://raw.githubusercontent.com/BurntSushi/ripgrep/15.2.0/UNLICENSE");
+  const delays = [];
+  let calls = 0;
+  const fetch = createGithubReleaseFetch(
+    async (input, init) => {
+      assert.equal(input, url);
+      assert.equal(init.redirect, "manual");
+      assert.equal(new globalThis.Headers(init.headers).has("authorization"), false);
+      if (++calls === 1) return new globalThis.Response(null, { status: 503 });
+      return new globalThis.Response("license");
+    },
+    { token: "CI_TOKEN", sleep: async (ms) => delays.push(ms) },
+  );
+  assert.equal(await (await fetch(url, { redirect: "manual" })).text(), "license");
+  assert.deepEqual(delays, [500]);
+});
+
 test("CI fetch refuses a missing or invalid release asset identity", async () => {
   for (const assets of [[], [{ name: "runtime.zip", id: -1 }]]) {
     let calls = 0;

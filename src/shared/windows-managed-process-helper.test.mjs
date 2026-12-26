@@ -56,6 +56,30 @@ test("Windows helper resolution accepts only the fixed development or packaged d
   assert.equal(release.descriptor.path, await realpath(path.join(packaged.directory, packaged.manifest.file)));
 });
 
+test("Windows helper accepts the current release and later major versions with the same protocol", async () => {
+  const { version } = JSON.parse(await readFile(new URL("../../package.json", import.meta.url), "utf8"));
+  const { root, directory, manifest } = await fixture(true);
+  const resolve = async (buildId) => {
+    await writeFile(path.join(directory, "manifest.json"), JSON.stringify({ ...manifest, buildId }));
+    return resolveWindowsManagedProcessHelper({
+      isPackaged: true,
+      resourcesPath: root,
+      projectRoot: root,
+      verifyExecutable: false,
+    });
+  };
+  for (const release of new Set([version, "0.9.0", "1.0.0", "10.2.3"])) {
+    const buildId = `pimpd-${release}-p1-${manifest.sourceRevision}`;
+    assert.equal((await resolve(buildId)).descriptor?.buildId, buildId);
+  }
+  for (const invalid of ["1.0-p1", "1.0.0-beta-p1", "01.0.0-p1", "1.0.0-p2", "x.0.0-p1"]) {
+    assert.deepEqual(await resolve(`pimpd-${invalid}-${manifest.sourceRevision}`), {
+      ok: false,
+      errorCode: "HELPER_INTEGRITY",
+    });
+  }
+});
+
 test("Windows helper resolution fails closed on manifest drift and byte tampering", async () => {
   const value = await fixture(false);
   await writeFile(path.join(value.directory, "manifest.json"), JSON.stringify({ ...value.manifest, extra: true }));
