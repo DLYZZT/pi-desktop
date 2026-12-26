@@ -103,3 +103,9 @@ test("shares link definitions with the other blocks that reference them", () => 
   // Nothing is appended into an unfinished indented fence.
   assert.deepEqual(resolveStreamingDefinitions(["[x]: https://a.example\n\n", "- [x]\n\n  ```\n  [x]"]), ["", ""]);
 });
+
+test("a display bracket holds blank lines together while the closing delimiter streams in", () => {
+  const source = "\\[\nx\n\ny\n\\]";
+  assert.deepEqual(assertLossless(source + "\n\nafter"), [source + "\n\n", "after"]);
+  assert.deepEqual(assertLossless("\\\\[\n\nafter"), ["\\\\[\n\n", "after"]);
+});

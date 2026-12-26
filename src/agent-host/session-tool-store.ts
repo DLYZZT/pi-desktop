@@ -309,6 +309,26 @@ export class DesktopSessionToolStore {
     });
   }
 
+  /** All permission mutations here reenter the same synchronous lock. */
+  async publishMessageFork(id: string, installAndPublish: () => void): Promise<void> {
+    await this.writeLock.run(() => {
+      const previous = readDocument(this.filePath, true);
+      if (Object.keys(previous.value.sessions).some((key) => key.trim() === id))
+        throw new RpcError({ code: "CONFLICT", message: "Tool permissions already exist for the fork ID." });
+      try {
+        installAndPublish();
+      } catch (error) {
+        const current = readDocument(this.filePath, true);
+        if (Object.hasOwn(current.value.sessions, id)) {
+          if (previous.text === undefined) unlinkSync(this.filePath);
+          else atomicWrite(this.filePath, previous.value);
+          this.cached = undefined;
+        }
+        throw error;
+      }
+    });
+  }
+
   async publishChatOnlyFork(
     sessionId: string,
     shell: AgentShell | undefined,
@@ -651,17 +671,15 @@ export function getDesktopSessionMcpExecutionTools(sessionId: string): string[] 
 export function getDesktopSessionMcpDeclarations(sessionId: string): string[] | undefined {
   return getDefaultStore().getMcpDeclaration(sessionId);
 }
-export function copyDesktopMcpTools(sourceId: string, targetId: string) {
+export function copyDesktopMcpToolsLocked(sourceId: string, targetId: string) {
   const store = getDefaultStore();
-  return store.writeLock.run(() => {
-    const shell = store.getShell(sourceId);
-    if (shell) store.locked.set(targetId, store.get(targetId) ?? [], shell);
-    const grants = getDesktopSessionMcpExecutionTools(sourceId),
-      declarations = getDesktopSessionMcpDeclarations(sourceId);
-    if (grants) store.locked.setMcpExecution(targetId, grants);
-    if (declarations) store.locked.setMcpDeclaration(targetId, declarations);
-    store.locked.copyMcpIdentities(sourceId, targetId);
-    const orchestration = store.getOrchestration(sourceId);
-    if (orchestration && store.get(targetId)?.length) store.locked.setOrchestration(targetId, orchestration);
-  });
+  const shell = store.getShell(sourceId);
+  if (shell) store.locked.set(targetId, store.get(targetId) ?? [], shell);
+  const grants = getDesktopSessionMcpExecutionTools(sourceId),
+    declarations = getDesktopSessionMcpDeclarations(sourceId);
+  if (grants) store.locked.setMcpExecution(targetId, grants);
+  if (declarations) store.locked.setMcpDeclaration(targetId, declarations);
+  store.locked.copyMcpIdentities(sourceId, targetId);
+  const orchestration = store.getOrchestration(sourceId);
+  if (orchestration && store.get(targetId)?.length) store.locked.setOrchestration(targetId, orchestration);
 }

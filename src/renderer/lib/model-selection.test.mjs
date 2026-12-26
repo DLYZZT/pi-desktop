@@ -23,6 +23,16 @@ const models = [
   { provider: "anthropic", id: "claude-sonnet", name: "Claude Sonnet" },
 ];
 
+test("provider-qualified preferences do not enable or save a proxy with an identical bare ID", async () => {
+  const { isModelEnabled, toggleModelEnabled, setProviderModelsEnabled } = await loadModule();
+  const proxy = { provider: "proxy", id: "openai/gpt-5", name: "proxied" };
+  const selected = ["OpenAI/GPT-5:high", "anthropic/claude-sonnet"];
+  assert.equal(isModelEnabled(proxy, selected), false);
+  assert.equal(isModelEnabled(proxy, ["proxy/openai/gpt-5"]), true);
+  assert.deepEqual(toggleModelEnabled([...models, proxy], selected, models[0], false), ["anthropic/claude-sonnet"]);
+  assert.deepEqual(setProviderModelsEnabled([proxy, models[2]], selected, "anthropic", false), ["OpenAI/GPT-5"]);
+});
+
 test("null preferences enable every available model and disabling one expands exact refs", async () => {
   const { isModelEnabled, toggleModelEnabled } = await loadModule();
   assert.equal(isModelEnabled(models[0], null), true);
@@ -58,4 +68,21 @@ test("CLI matches drive counts and edits without re-enabling a removed match", a
     toggleModelEnabled(models, ["openai/*"], models[0], false, { "openai/*": ["openai/gpt-5", "openai/gpt-5-mini"] }),
     ["openai/gpt-5-mini"],
   );
+});
+
+test("self-prefixed IDs stay scoped across checkbox edits and respect an exact match collision", async () => {
+  const { isModelEnabled, toggleModelEnabled } = await loadModule();
+  const alias = { provider: "openrouter", id: "openrouter/free" },
+    proxy = { provider: "other", id: alias.id };
+  const explicit = { provider: "openrouter", id: "free" };
+  const enabled = [alias.id],
+    resolved = { [alias.id]: ["openrouter/openrouter/free"] };
+  assert.equal(isModelEnabled(alias, enabled), true);
+  assert.equal(isModelEnabled(proxy, enabled), false);
+  assert.equal(isModelEnabled(alias, enabled, { [alias.id]: [alias.id] }), false);
+  assert.equal(isModelEnabled(explicit, enabled, { [alias.id]: [alias.id] }), true);
+  assert.deepEqual(toggleModelEnabled([alias, proxy, models[0]], enabled, models[0], true, resolved), [
+    "openai/gpt-5",
+    "openrouter/free",
+  ]);
 });

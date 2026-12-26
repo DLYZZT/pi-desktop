@@ -171,3 +171,106 @@ test("fenced code examples stay literal and properly indented multiline math sti
   assert.doesNotMatch(html, /katex-error/);
   assert.equal((html.match(/class="katex-display"/g) ?? []).length, 2);
 });
+
+test("TeX parentheses, bracket displays and existing dollar math render in the same message", () => {
+  for (const eol of ["\n", "\r\n"]) {
+    const text = [
+      "行内 \\(x^2+1\\) 与 $a$。",
+      "",
+      "\\[\\frac{1}{2}\\]",
+      "",
+      "\\[",
+      "\\begin{aligned}",
+      "a&=b\\\\",
+      "c&=d",
+      "\\end{aligned}",
+      "\\]",
+      "",
+      "### Following",
+    ].join(eol);
+    for (const html of [render(text), renderToStaticMarkup(createElement(MarkdownBody, { isStreaming: true }, text))]) {
+      assert.equal((html.match(/class="katex"/g) ?? []).length, 4);
+      assert.equal((html.match(/class="katex-display"/g) ?? []).length, 2);
+      assert.doesNotMatch(html, /katex-error/);
+      assert.match(html, /<h3>Following<\/h3>/);
+    }
+  }
+});
+
+test("math escapes in examples, code and incomplete requests do not become live math", () => {
+  const source = [
+    "`\\(a\\)` and ``\\[b\\]``",
+    "",
+    "~~~tex",
+    "\\(c\\)",
+    "\\[d\\]",
+    "~~~",
+    "",
+    "    \\(code\\)",
+    "",
+    "\\\\(escaped\\\\)",
+    "",
+    "\\[unfinished",
+    "",
+    "### Heading",
+  ].join("\n");
+  const html = render(source);
+  assert.doesNotMatch(html, /class="katex/);
+  assert.ok(
+    html.includes("\\(a\\)") && html.includes("\\[b\\]") && html.includes("\\(c\\)") && html.includes("\\[d\\]"),
+  );
+  assert.match(html, /<h3>Heading<\/h3>/);
+});
+
+test("bracket displays stay inside lists and quotes and invalid TeX cannot consume the next heading", () => {
+  const html = render("1. value\n   \\[x\\]\n\n> \\[y\\]\n\n\\[\\frac{1}{\\]\n\n### Following");
+  assert.match(html, /<li>[\s\S]*class="katex-display"[\s\S]*<\/li>/);
+  assert.match(html, /<blockquote>[\s\S]*class="katex-display"[\s\S]*<\/blockquote>/);
+  assert.match(html, /katex-error/);
+  assert.match(html, /<h3>Following<\/h3>/);
+});
+
+test("static SVG is isolated as an image, with a source toggle and no live XML in the page", () => {
+  const svg = '<svg viewBox="0 0 20 20"><circle fill="url(#shade)" r="8"/><text>预览</text></svg>';
+  for (const text of [svg, "```svg\n" + svg + "\n```", "~~~SVG\n" + svg + "\n~~~"]) {
+    const html = render(text + "\n\n**after**");
+    assert.match(html, /src="data:image\/svg\+xml;charset=utf-8,/);
+    assert.ok(decodeURIComponent(html).includes('xmlns="http://www.w3.org/2000/svg"'));
+    assert.doesNotMatch(html, /<svg|<circle/);
+    assert.match(html, /Show SVG source/);
+    assert.match(html, /<strong>after<\/strong>/);
+  }
+  const partial = renderToStaticMarkup(createElement(MarkdownBody, { isStreaming: true }, "```svg\n" + svg));
+  assert.doesNotMatch(partial, /data:image/);
+  assert.match(partial, /&lt;circle/);
+  assert.doesNotMatch(render("```xml\n" + svg + "\n```"), /data:image/);
+});
+
+test("active, external, oversized and incomplete SVG falls back to copyable source", () => {
+  for (const source of [
+    "<svg><script>bad()</script></svg>",
+    '<svg onload="bad()"></svg>',
+    "<svg><foreignObject/></svg>",
+    '<svg><use href="https://example.invalid/other#x"/></svg>',
+    "<svg><style>.x{fill:url(https://example.invalid/x)}</style></svg>",
+    '<svg><image href="file:///local"/></svg>',
+    "<!DOCTYPE svg><svg></svg>",
+    "<svg><circle>",
+    "<svg>" + "字".repeat(90_000) + "</svg>",
+  ]) {
+    const html = render("```svg\n" + source + "\n```");
+    assert.doesNotMatch(html, /<svg|<script|data:image\/svg/);
+    assert.match(html, /Preview unavailable/);
+    assert.match(html, /Copy/);
+  }
+});
+
+test("adjacent TeX, comparisons, currency, and indented displays keep separate math boundaries", () => {
+  const html = render("Price $5, then \\(a<b\\)\\(b>c\\)\n\n\\[\n    x=1\n\\]");
+  assert.match(html, /Price \$5, then/);
+  assert.equal((html.match(/class="katex"/g) ?? []).length, 3);
+  assert.equal((html.match(/class="katex-display"/g) ?? []).length, 1);
+  assert.doesNotMatch(html, /katex-error/);
+  assert.match(html, /a&lt;b/);
+  assert.match(html, /b&gt;c/);
+});

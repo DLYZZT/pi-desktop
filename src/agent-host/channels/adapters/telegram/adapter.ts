@@ -15,6 +15,7 @@ import type {
   ChannelTurnProgressEvent,
 } from "../../types";
 import { CHANNEL_COMMAND_MENU } from "../../channel-commands";
+import { CHANNEL_PROGRESS_INTERVAL_MS, ProgressScheduler } from "../../tool-progress";
 import { splitChannelText } from "../../outbound-renderer";
 import { safeChannelError } from "../../redaction";
 import {
@@ -39,7 +40,6 @@ import { abortableDelay } from "../../../../shared/abortable-delay.ts";
 
 const POLL_TIMEOUT_SECONDS = 30;
 const MAX_RETRY_DELAY_MS = 30_000;
-const DEFAULT_DRAFT_INTERVAL_MS = 400;
 
 type TurnTimers = Pick<typeof globalThis, "setTimeout" | "clearTimeout">;
 
@@ -54,8 +54,7 @@ function telegramDraftId(value: string): number {
 
 class TelegramTurnOutput implements AdapterTurnOutput {
   private readonly builder = new TelegramRichMessageBuilder();
-  private timer: ReturnType<typeof setTimeout> | null = null;
-  private tail: Promise<void> = Promise.resolve();
+  private readonly progress: ProgressScheduler;
   private lastDraft = "";
   private mode: "rich" | "plain" | "disabled";
   private finished = false;
@@ -63,7 +62,7 @@ class TelegramTurnOutput implements AdapterTurnOutput {
 
   constructor(
     private readonly context: AdapterTurnContext,
-    private readonly intervalMs: number,
+    intervalMs: number,
     private readonly sendRichDraft: (context: AdapterTurnContext, draftId: number, markdown: string) => Promise<void>,
     private readonly sendPlainDraft: (context: AdapterTurnContext, draftId: number, text: string) => Promise<void>,
     private readonly sendFinal: (
@@ -72,12 +71,20 @@ class TelegramTurnOutput implements AdapterTurnOutput {
       fallbackText: string,
     ) => Promise<DeliveryReceipt>,
     private readonly setReaction: (context: AdapterTurnContext, emoji: string) => Promise<void>,
-    private readonly timers: TurnTimers,
+    timers: TurnTimers,
   ) {
     const chatId = Number(context.peerId);
     this.mode = context.peerKind === "dm" && Number.isSafeInteger(chatId) ? "rich" : "disabled";
     this.queueReaction("👀");
-    this.schedule(0);
+    this.progress = new ProgressScheduler(
+      timers,
+      intervalMs,
+      () => this.flush(),
+      () => {
+        this.mode = "disabled";
+      },
+    );
+    if (this.mode !== "disabled") this.progress.schedule(0);
   }
 
   private queueReaction(emoji: string): void {
@@ -88,55 +95,37 @@ class TelegramTurnOutput implements AdapterTurnOutput {
   update(event: ChannelTurnProgressEvent): void {
     if (this.finished) return;
     this.builder.update(event);
-    this.schedule(this.intervalMs);
+    if (this.mode !== "disabled") this.progress.schedule();
   }
 
-  private schedule(delayMs: number): void {
-    if (this.finished || this.mode === "disabled" || this.timer) return;
-    this.timer = this.timers.setTimeout(() => {
-      this.timer = null;
-      try {
-        this.flush();
-      } catch {
-        // Draft rendering is optional. Malformed or partial Agent events must
-        // never escape a timer callback and terminate the Agent Host.
-        this.mode = "disabled";
-      }
-    }, delayMs);
-  }
-
-  private flush(): void {
+  private async flush(): Promise<void> {
     const richDraft = this.builder.renderDraft();
     const plainDraft = this.builder.renderPlainDraft();
     const next = this.mode === "rich" ? richDraft : plainDraft;
     if (!next || next === this.lastDraft) return;
     this.lastDraft = next;
     const draftId = telegramDraftId(this.context.runId ?? `${this.context.account.id}:${this.context.peerId}`);
-    this.tail = this.tail.then(async () => {
-      if (this.finished || this.mode === "disabled") return;
-      if (this.mode === "rich") {
-        try {
-          await this.sendRichDraft(this.context, draftId, richDraft);
-          return;
-        } catch {
-          this.mode = "plain";
-          this.lastDraft = plainDraft;
-        }
-      }
-      if (this.finished) return;
+    if (this.finished || this.mode === "disabled") return;
+    if (this.mode === "rich") {
       try {
-        await this.sendPlainDraft(this.context, draftId, plainDraft);
+        await this.sendRichDraft(this.context, draftId, richDraft);
+        return;
       } catch {
-        this.mode = "disabled";
+        this.mode = "plain";
+        this.lastDraft = plainDraft;
       }
-    });
+    }
+    if (this.finished) return;
+    try {
+      await this.sendPlainDraft(this.context, draftId, plainDraft);
+    } catch {
+      this.mode = "disabled";
+    }
   }
 
   async finish(text: string): Promise<DeliveryReceipt> {
     this.finished = true;
-    if (this.timer) this.timers.clearTimeout(this.timer);
-    this.timer = null;
-    await this.tail;
+    await this.progress.close();
     let markdown = "";
     try {
       markdown = this.builder.renderFinal(text);
@@ -155,9 +144,7 @@ class TelegramTurnOutput implements AdapterTurnOutput {
 
   async cancel(): Promise<void> {
     this.finished = true;
-    if (this.timer) this.timers.clearTimeout(this.timer);
-    this.timer = null;
-    await this.tail;
+    await this.progress.close();
     this.queueReaction("👎");
   }
 }
@@ -336,7 +323,7 @@ export class TelegramAdapter implements ChannelAdapter {
 
   constructor(
     private readonly sleep: (ms: number, signal: AbortSignal) => Promise<unknown> = abortableDelay,
-    private readonly draftIntervalMs = DEFAULT_DRAFT_INTERVAL_MS,
+    private readonly draftIntervalMs = CHANNEL_PROGRESS_INTERVAL_MS,
     private readonly turnTimers: TurnTimers = globalThis,
   ) {}
 

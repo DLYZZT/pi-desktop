@@ -6,6 +6,7 @@ import type {
   InboundAttachment,
   InboundEnvelope,
 } from "../../../../shared/channel-types";
+import { CHANNEL_PROGRESS_INTERVAL_MS, ProgressScheduler } from "../../tool-progress";
 import { splitChannelText } from "../../outbound-renderer";
 import type {
   AdapterSendContext,
@@ -37,7 +38,6 @@ import {
 import { abortableDelay } from "../../../../shared/abortable-delay.ts";
 
 const FEISHU_TEXT_LIMIT = 20_000;
-const DEFAULT_CARD_UPDATE_INTERVAL_MS = 400;
 const FEISHU_RECONNECT_STABLE_MS = 60_000;
 const FEISHU_RECONNECT_MAX_DELAY_MS = 30_000;
 const FEISHU_MENU_COMMANDS: Readonly<Record<string, string>> = {
@@ -242,8 +242,7 @@ function receipt(context: Pick<AdapterSendContext, "account" | "peerId">, messag
 
 class FeishuTurnOutput implements AdapterTurnOutput {
   private readonly builder = new FeishuRichMessageBuilder();
-  private timer: ReturnType<typeof setTimeout> | null = null;
-  private tail: Promise<void> = Promise.resolve();
+  private readonly progress: ProgressScheduler;
   private session: FeishuRichCardSession | undefined;
   private lastDraft = "";
   private lastError: unknown;
@@ -254,16 +253,25 @@ class FeishuTurnOutput implements AdapterTurnOutput {
 
   constructor(
     private readonly context: AdapterTurnContext,
-    private readonly intervalMs: number,
+    intervalMs: number,
     private readonly startCard: (context: AdapterTurnContext, card: FeishuCard) => Promise<FeishuRichCardSession>,
     private readonly sendFinalCard: (context: AdapterTurnContext, card: FeishuCard) => Promise<DeliveryReceipt>,
     private readonly sendPlain: (context: AdapterTurnContext, text: string) => Promise<DeliveryReceipt>,
     private readonly addReaction: (context: AdapterTurnContext, emojiType: string) => Promise<string>,
     private readonly removeReaction: (context: AdapterTurnContext, reactionId: string) => Promise<void>,
-    private readonly timers: Pick<typeof globalThis, "setTimeout" | "clearTimeout">,
+    timers: Pick<typeof globalThis, "setTimeout" | "clearTimeout">,
   ) {
     this.queueReaction("THINKING");
-    this.schedule(0);
+    this.progress = new ProgressScheduler(
+      timers,
+      intervalMs,
+      () => this.flush(),
+      (error) => {
+        this.lastError = error;
+        this.disabled = true;
+      },
+    );
+    if (!this.disabled) this.progress.schedule(0);
   }
 
   private queueReaction(emojiType: string): void {
@@ -285,38 +293,15 @@ class FeishuTurnOutput implements AdapterTurnOutput {
   update(event: ChannelTurnProgressEvent): void {
     if (this.finished) return;
     this.builder.update(event);
-    this.schedule(this.intervalMs);
+    if (!this.disabled) this.progress.schedule();
   }
 
-  private schedule(delayMs: number): void {
-    if (this.finished || this.disabled || this.timer) return;
-    this.timer = this.timers.setTimeout(() => {
-      this.timer = null;
-      try {
-        this.flush();
-      } catch (error) {
-        this.lastError = error;
-        this.disabled = true;
-      }
-    }, delayMs);
-  }
-
-  private flush(): void {
+  private async flush(): Promise<void> {
     const draft = this.builder.renderDraft();
     if (!draft || draft === this.lastDraft) return;
     this.lastDraft = draft;
-    this.tail = this.tail
-      .then(async () => {
-        if (this.disabled) return;
-        if (!this.session) this.session = await this.startCard(this.context, buildFeishuStreamingCard());
-        if (!this.finished) await this.session.update(draft);
-      })
-      .catch((error) => {
-        // Rich preview is optional. A partial Agent event or CardKit failure
-        // must disable only this turn and never escape the timer chain.
-        this.lastError = error;
-        this.disabled = true;
-      });
+    if (!this.session) this.session = await this.startCard(this.context, buildFeishuStreamingCard());
+    if (!this.finished) await this.session.update(draft);
   }
 
   private async sendDurableFinal(text: string, card: FeishuCard): Promise<DeliveryReceipt> {
@@ -330,9 +315,7 @@ class FeishuTurnOutput implements AdapterTurnOutput {
 
   async finish(text: string): Promise<DeliveryReceipt> {
     this.finished = true;
-    if (this.timer) this.timers.clearTimeout(this.timer);
-    this.timer = null;
-    await this.tail;
+    await this.progress.close();
 
     try {
       const final = this.builder.renderFinal(text);
@@ -367,9 +350,7 @@ class FeishuTurnOutput implements AdapterTurnOutput {
 
   async cancel(): Promise<void> {
     this.finished = true;
-    if (this.timer) this.timers.clearTimeout(this.timer);
-    this.timer = null;
-    await this.tail;
+    await this.progress.close();
     await this.session?.finish(buildFeishuInterruptedCard()).catch(() => undefined);
     this.queueReaction("ERROR");
   }
@@ -443,7 +424,7 @@ export class FeishuAdapter implements ChannelAdapter {
 
   constructor(
     private readonly dependencies: FeishuAdapterDependencies = defaultFeishuDependencies,
-    private readonly cardUpdateIntervalMs = DEFAULT_CARD_UPDATE_INTERVAL_MS,
+    private readonly cardUpdateIntervalMs = CHANNEL_PROGRESS_INTERVAL_MS,
     private readonly appRegistration = new FeishuAppRegistration(),
     private readonly runtimeOptions: FeishuRuntimeOptions = {},
   ) {}

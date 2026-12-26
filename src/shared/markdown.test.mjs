@@ -6,6 +6,7 @@ import rehypeRaw from "rehype-raw";
 import rehypeSanitize from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
+import { remarkTex } from "./remark-tex.ts";
 import {
   linkifyLocalFileText,
   createMarkdownRehypePlugins,
@@ -15,7 +16,7 @@ import {
 } from "./markdown.ts";
 
 test("Markdown plugins preserve GFM/math, add AST path links, and sanitize raw HTML", () => {
-  assert.deepEqual(markdownRemarkPlugins, [remarkGfm, remarkMath, remarkLocalFileLinks]);
+  assert.deepEqual(markdownRemarkPlugins, [remarkGfm, remarkMath, remarkTex, remarkLocalFileLinks]);
   assert.equal(markdownRehypePlugins.length, 1);
   assert.equal(markdownRehypePlugins[0][0], rehypeSanitize);
   const richPlugins = createMarkdownRehypePlugins({ raw: rehypeRaw, katex: rehypeKatex });

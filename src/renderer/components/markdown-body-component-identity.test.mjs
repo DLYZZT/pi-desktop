@@ -20,8 +20,8 @@ const { MarkdownBody, getMarkdownComponentIdentityForTest, parseStats } = await 
       {
         name: "markdown-body-stubs",
         setup(build) {
-          build.onResolve({ filter: /^@\/lib\/streaming-markdown$/ }, () => ({
-            path: path.resolve(import.meta.dirname, "../lib/streaming-markdown.ts"),
+          build.onResolve({ filter: /^@\/lib\/(?:streaming-markdown|markdown-source|svg-preview)$/ }, (args) => ({
+            path: path.resolve(import.meta.dirname, "../" + args.path.slice(2) + ".ts"),
           }));
           build.onResolve({ filter: /^@\// }, (args) => ({ path: args.path, namespace: "stub" }));
           build.onResolve({ filter: /^\.\/SessionProfiler$/ }, () => ({ path: "profiler", namespace: "stub" }));
@@ -98,4 +98,33 @@ test("stable Markdown skips parsing and streaming updates re-parse only the unfi
   assert.equal(parseStats.count, afterFirstStreamingRender + 10);
   await act(async () => renderer.update(createElement(MarkdownBody, { isStreaming: false }, oversized + 4)));
   assert.equal(parseStats.count, afterFirstStreamingRender + 11);
+});
+
+test("SVG source and preview share their controls, and decode failure returns to copyable code", async (t) => {
+  const oldAct = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  let renderer;
+  t.after(async () => {
+    if (renderer) await act(async () => renderer.unmount());
+    if (oldAct === undefined) delete globalThis.IS_REACT_ACT_ENVIRONMENT;
+    else globalThis.IS_REACT_ACT_ENVIRONMENT = oldAct;
+  });
+  const code = '<svg viewBox="0 0 10 10"><circle r="5"/></svg>';
+  await act(async () => {
+    renderer = create(createElement(MarkdownBody, null, "~~~svg\n" + code + "\n~~~"));
+  });
+  const buttons = () => renderer.root.findAllByType("button");
+  const [toggle, copy] = buttons();
+  assert.equal(toggle.props["aria-label"], "Show SVG source");
+  assert.equal(renderer.root.findAllByType("img").length, 1);
+  await act(async () => toggle.props.onClick());
+  assert.equal(buttons()[0], toggle);
+  assert.equal(buttons()[1], copy);
+  assert.equal(toggle.props["aria-label"], "Preview SVG");
+  assert.equal(renderer.root.findByType("code").children[0], code);
+  await act(async () => toggle.props.onClick());
+  await act(async () => renderer.root.findByType("img").props.onError());
+  assert.equal(renderer.root.findAllByType("img").length, 0);
+  assert.equal(renderer.root.findByType("code").children[0], code);
+  assert.equal(renderer.root.findByProps({ role: "status" }).children[0], "Preview unavailable");
 });

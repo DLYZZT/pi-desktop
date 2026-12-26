@@ -133,6 +133,83 @@ test("runtime checkpoints cursor and suppresses duplicate inbound events", async
   assert.equal(state.isProcessed("wx-runtime", "101"), true);
 });
 
+test("long turns do not block polls or other peers and the durable cursor waits for outstanding work", async (t) => {
+  const state = stateStore();
+  const controller = new globalThis.AbortController();
+  const slow = Promise.withResolvers();
+  const messages = [1, 2].map((id) => ({
+    message_id: id,
+    from_user_id: "peer-" + id,
+    message_type: 1,
+    item_list: [{ type: 1, text_item: { text: "hello" } }],
+  }));
+  const polls = [],
+    inbound = [];
+  const guard = setTimeout(() => {
+    slow.resolve();
+    controller.abort();
+  }, 3000);
+  t.after(() => clearTimeout(guard));
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (!String(url).includes("getupdates")) return jsonResponse();
+    polls.push(JSON.parse(init.body).get_updates_buf);
+    if (polls.length === 1) return jsonResponse({ msgs: [messages[0]], get_updates_buf: "first" });
+    if (polls.length === 2) return jsonResponse({ msgs: messages, get_updates_buf: "second" });
+    if (polls.length === 3) slow.resolve();
+    else controller.abort();
+    return jsonResponse();
+  });
+  const order = [];
+  await new WeixinAdapter().start({
+    account: account(),
+    secret: { token: "test", baseUrl: "https://example.test" },
+    state,
+    signal: controller.signal,
+    onStatus: () => {},
+    log: () => {},
+    onInbound: async (envelope) => {
+      inbound.push(envelope.id);
+      if (envelope.id === "1") await slow.promise;
+      order.push([envelope.id, state.getCursor("wx-runtime")]);
+    },
+  });
+  assert.deepEqual(inbound, ["1", "2"]);
+  assert.deepEqual(order, [
+    ["2", ""],
+    ["1", ""],
+  ]);
+  assert.deepEqual(polls, ["", "first", "second", "second"]);
+  assert.equal(state.getCursor("wx-runtime"), "second");
+  assert.ok(state.isProcessed("wx-runtime", "1") && state.isProcessed("wx-runtime", "2"));
+});
+
+test("only transient Weixin send failures retry, preserving chunk identity and spacing long replies", async (t) => {
+  const bodies = [],
+    delays = [];
+  const adapter = new WeixinAdapter(async (ms) => delays.push(ms));
+  const context = {
+    account: account(),
+    secret: { token: "test", baseUrl: "https://example.test" },
+    peerId: "peer",
+    text: "x".repeat(3700),
+  };
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    bodies.push(JSON.parse(init.body).msg);
+    if (bodies.length === 2) return new globalThis.Response("busy", { status: 503 });
+    if (bodies.length === 3) throw new TypeError("offline");
+    if (bodies.length === 5) return jsonResponse({ ret: 0, errcode: -14 });
+    return jsonResponse({ ret: 0 });
+  });
+  await adapter.send(context);
+  assert.deepEqual(delays, [1000, 1000, 2000]);
+  assert.equal(bodies.length, 4);
+  assert.notEqual(bodies[0].client_id, bodies[1].client_id);
+  assert.deepEqual(bodies[1], bodies[2]);
+  assert.deepEqual(bodies[2], bodies[3]);
+  await assert.rejects(adapter.send({ ...context, text: "expired" }), /凭证已失效/);
+  assert.equal(bodies.length, 5);
+});
+
 test("runtime isolates a failed inbound turn and checkpoints the following message", async (t) => {
   const originalFetch = globalThis.fetch;
   t.after(() => {
@@ -382,4 +459,108 @@ test("QR confirmation returns a fresh credential for re-login", async (t) => {
     baseUrl: "https://redirect.example.test",
   });
   assert.deepEqual(confirmed.account, { ownerUserId: "owner-42" });
+});
+
+for (const burst of [false, true]) {
+  test("Weixin admits fresh work past 16 turns while a slow peer pins the cursor, burst=" + burst, async (t) => {
+    const state = stateStore(),
+      controller = new globalThis.AbortController();
+    const long = Promise.withResolvers();
+    let polls = 0,
+      active = 0,
+      maximum = 0,
+      blocked = false;
+    const received = [];
+    const message = (id) => ({
+      message_id: id,
+      from_user_id: "user-" + id,
+      message_type: 1,
+      item_list: [{ type: 1, text_item: { text: "ping" } }],
+    });
+    const guard = setTimeout(() => {
+      blocked = true;
+      long.resolve();
+      controller.abort();
+    }, 3000);
+    t.after(() => clearTimeout(guard));
+    t.mock.method(globalThis, "fetch", async (url) => {
+      if (!String(url).includes("getupdates")) return jsonResponse();
+      polls++;
+      if (polls <= (burst ? 1 : 22)) {
+        const msgs = burst ? Array.from({ length: 22 }, (_, i) => message(i + 1)) : [message(polls)];
+        return jsonResponse({ msgs, get_updates_buf: "c" + polls });
+      }
+      long.resolve();
+      await new Promise((resolve) => setImmediate(resolve));
+      controller.abort();
+      return jsonResponse();
+    });
+    const order = [];
+    await new WeixinAdapter().start({
+      state,
+      account: account(),
+      secret: { token: "mock", baseUrl: "https://example.test" },
+      signal: controller.signal,
+      onStatus: () => {},
+      log: () => {},
+      onInbound: async (envelope) => {
+        maximum = Math.max(maximum, ++active);
+        received.push(envelope.id);
+        if (envelope.id === "1") await long.promise;
+        else if (burst) await new Promise((resolve) => setImmediate(resolve));
+        order.push([envelope.id, state.getCursor("wx-runtime")]);
+        active--;
+      },
+    });
+    assert.equal(blocked, false);
+    assert.equal(received.length, 22);
+    assert.ok(maximum <= 16);
+    if (burst) assert.equal(maximum, 16);
+    assert.ok(order.findIndex(([id]) => id === "17") < order.findIndex(([id]) => id === "1"));
+    assert.ok(order.every(([, cursor]) => cursor === ""));
+    assert.equal(state.getCursor("wx-runtime"), burst ? "c1" : "c22");
+  });
+}
+
+test("Weixin media retries only the failed step, preserving the client ID, original context and spacing", async (t) => {
+  const delays = [],
+    tickets = [],
+    uploads = [],
+    messages = [];
+  const adapter = new WeixinAdapter(async (ms) => delays.push(ms));
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.ok(init.signal);
+    if (String(url).includes("getuploadurl")) {
+      tickets.push(JSON.parse(init.body).filekey);
+      if (tickets.length === 1) return new globalThis.Response("busy", { status: 503 });
+      return jsonResponse({ upload_param: "signed" });
+    }
+    if (String(url).includes("/upload?")) {
+      uploads.push(init.body);
+      if (uploads.length === 1) throw new TypeError("connection reset");
+      return new globalThis.Response("", { headers: { "x-encrypted-param": "download" } });
+    }
+    messages.push(JSON.parse(init.body).msg);
+    if (messages.length === 2) return new globalThis.Response("busy", { status: 429 });
+    return jsonResponse({ ret: 0 });
+  });
+  const file = { path: import.meta.filename, kind: "file", name: "fixture.txt" };
+  const result = await adapter.send({
+    account: account(),
+    secret: { baseUrl: "https://example.test", token: "mock" },
+    peerId: "peer",
+    text: "reply",
+    attachments: [file, file],
+    contextToken: "original",
+  });
+  assert.equal(result.messageId, messages[3].client_id);
+  assert.equal(tickets.length, 3);
+  assert.equal(tickets[0], tickets[1]);
+  assert.equal(uploads.length, 3);
+  assert.deepEqual(uploads[0], uploads[1]);
+  assert.equal(messages.length, 4);
+  assert.deepEqual(messages[1], messages[2]);
+  assert.notEqual(messages[1].client_id, messages[3].client_id);
+  assert.ok(messages.every((m) => m.context_token === "original"));
+  assert.deepEqual(delays, [1000, 1000, 1000, 1000, 1000]);
 });

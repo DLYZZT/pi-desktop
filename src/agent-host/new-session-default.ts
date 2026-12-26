@@ -2,9 +2,10 @@ import { statSync } from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import type { ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
-import { defaultModelPerProvider, resolveModelScopeFromModels } from "./pi-sdk-core";
+import { defaultModelPerProvider } from "./pi-sdk-core";
 import { retiredRadius } from "./radius-retirement";
-import { stripThinkingSuffix } from "../shared/thinking-levels";
+import { enabledScope } from "./enabled-models";
+export { enabledScope } from "./enabled-models";
 import { AUTO_ROUTING_PROVIDER } from "../contract/model-settings";
 import { getModelConfigRevision } from "./model-config-revision";
 
@@ -57,45 +58,6 @@ function currentRecommendation(runtime: ModelRuntime) {
     return;
   }
   return stored.id;
-}
-
-// Qualified references are identities. Only explicit globs and bare CLI shorthand
-// use the SDK's resolver, so a missing provider/gpt-5 cannot turn into gpt-5.6.
-export function enabledScope(available: readonly Chat[], patterns?: readonly string[]) {
-  const matches = new Set<Chat>();
-  const unavailable: string[] = [];
-  const aliases: [string, string[]][] = [];
-  const ref = (m: Chat) => m.provider + "/" + m.id;
-  if (!patterns?.length) return { models: [...available], unavailable, aliases: {} as Record<string, string[]> };
-  const exact = new Map<string, Chat[]>(),
-    folded = new Map<string, Chat[]>(),
-    bare = new Map<string, Chat[]>();
-  const add = (index: Map<string, Chat[]>, key: string, model: Chat) => {
-    const list = index.get(key);
-    if (list) list.push(model);
-    else index.set(key, [model]);
-  };
-  for (const model of available) {
-    add(exact, ref(model), model);
-    add(folded, ref(model).toLowerCase(), model);
-    add(bare, model.id.toLowerCase(), model);
-  }
-  for (const raw of patterns) {
-    const pattern = stripThinkingSuffix(raw);
-    const key = pattern.toLowerCase();
-    let items = exact.get(pattern) ?? folded.get(key) ?? bare.get(key) ?? [];
-    if (!items.length && pattern && (!pattern.includes("/") || /[*?[]/.test(pattern))) {
-      items = resolveModelScopeFromModels([pattern], available).scopedModels.map((s) => s.model);
-    }
-    if (!items.length) unavailable.push(raw);
-    else if (items.some((m) => ref(m) !== pattern && m.id !== pattern)) aliases.push([pattern, items.map(ref)]);
-    for (const item of items) matches.add(item);
-  }
-  return {
-    models: [...matches],
-    unavailable,
-    aliases: Object.fromEntries(aliases),
-  };
 }
 
 export function localModelChoice(

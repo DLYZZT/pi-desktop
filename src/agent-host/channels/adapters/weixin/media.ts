@@ -3,7 +3,14 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import type { DownloadedInboundAttachment, OutboundAttachment } from "../../types";
-import { getWeixinUploadUrl, sendWeixinMediaMessage } from "./api";
+import {
+  getWeixinUploadUrl,
+  sendWeixinMediaMessage,
+  retryWeixinRequest,
+  transientStatus,
+  WeixinTransientError,
+} from "./api";
+import { combineAbortSignal } from "../../request-signal.ts";
 import type { WeixinCdnMedia, WeixinMessage, WeixinMessageItem } from "./protocol-types";
 
 export const WEIXIN_CDN_BASE_URL = "https://novac2c.cdn.weixin.qq.com/c2c";
@@ -201,41 +208,62 @@ export async function sendWeixinAttachment(params: {
   contextToken?: string;
   runId?: string;
   clientId: string;
+  signal?: AbortSignal;
+  sleep?: (ms: number, signal: AbortSignal) => Promise<unknown>;
 }): Promise<void> {
+  const signal = params.signal ?? new AbortController().signal;
+  signal.throwIfAborted();
+  const retry = <T>(operation: () => Promise<T>) => retryWeixinRequest(operation, signal, params.sleep);
   const info = await stat(params.attachment.path);
   if (!info.isFile() || info.size <= 0) throw new Error("微信出站附件不是有效文件");
   if (info.size > WEIXIN_MEDIA_MAX_BYTES) throw new Error("微信出站附件超过 20 MiB 限制");
-  const data = await readFile(params.attachment.path);
+  const data = await readFile(params.attachment.path, { signal });
   const key = randomBytes(16);
   const encrypted = encryptAesEcb(data, key);
   const filekey = randomBytes(16).toString("hex");
   const mediaType = params.attachment.kind === "image" ? 1 : 3;
-  const upload = await getWeixinUploadUrl({
-    baseUrl: params.baseUrl,
-    token: params.token,
-    filekey,
-    mediaType,
-    to: params.to,
-    rawSize: data.length,
-    rawMd5: createHash("md5").update(data).digest("hex"),
-    encryptedSize: encrypted.length,
-    aesKeyHex: key.toString("hex"),
-  });
+  const upload = await retry(() =>
+    getWeixinUploadUrl({
+      signal,
+      baseUrl: params.baseUrl,
+      token: params.token,
+      filekey,
+      mediaType,
+      to: params.to,
+      rawSize: data.length,
+      rawMd5: createHash("md5").update(data).digest("hex"),
+      encryptedSize: encrypted.length,
+      aesKeyHex: key.toString("hex"),
+    }),
+  );
   const uploadUrl = upload.upload_full_url?.trim()
     ? trustedUploadUrl(upload.upload_full_url)
     : upload.upload_param
       ? `${WEIXIN_CDN_BASE_URL}/upload?encrypted_query_param=${encodeURIComponent(upload.upload_param)}&filekey=${encodeURIComponent(filekey)}`
       : "";
   if (!uploadUrl) throw new Error("微信未返回附件上传地址");
-  const response = await fetch(uploadUrl, {
-    method: "POST",
-    redirect: "error",
-    headers: { "Content-Type": "application/octet-stream" },
-    body: new Uint8Array(encrypted),
+  const downloadParam = await retry(async () => {
+    const deadline = combineAbortSignal(signal, 20_000);
+    try {
+      const response = await fetch(uploadUrl, {
+        method: "POST",
+        redirect: "error",
+        signal: deadline.signal,
+        headers: { "Content-Type": "application/octet-stream" },
+        body: new Uint8Array(encrypted),
+      });
+      await response.body?.cancel().catch(() => {});
+      if (!response.ok) {
+        const ErrorType = transientStatus(response.status) ? WeixinTransientError : Error;
+        throw new ErrorType(`微信附件上传失败 (${response.status})`);
+      }
+      const param = response.headers.get("x-encrypted-param");
+      if (!param) throw new Error("微信附件上传响应缺少下载参数");
+      return param;
+    } finally {
+      deadline.cleanup();
+    }
   });
-  if (!response.ok) throw new Error(`微信附件上传失败 (${response.status})`);
-  const downloadParam = response.headers.get("x-encrypted-param");
-  if (!downloadParam) throw new Error("微信附件上传响应缺少下载参数");
   const media = {
     encrypt_query_param: downloadParam,
     aes_key: Buffer.from(key.toString("hex")).toString("base64"),
@@ -252,13 +280,16 @@ export async function sendWeixinAttachment(params: {
             len: String(data.length),
           },
         };
-  await sendWeixinMediaMessage({
-    baseUrl: params.baseUrl,
-    token: params.token,
-    to: params.to,
-    item,
-    contextToken: params.contextToken,
-    runId: params.runId,
-    clientId: params.clientId,
-  });
+  await retry(() =>
+    sendWeixinMediaMessage({
+      signal,
+      baseUrl: params.baseUrl,
+      token: params.token,
+      to: params.to,
+      item,
+      contextToken: params.contextToken,
+      runId: params.runId,
+      clientId: params.clientId,
+    }),
+  );
 }

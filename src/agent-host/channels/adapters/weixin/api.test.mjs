@@ -92,3 +92,16 @@ test("normalizes text, transcribed voice, and unsupported attachment metadata", 
     "voice text",
   );
 });
+
+test("media sends and upload tickets recognize both session expiry fields and other business errors", async (t) => {
+  const { sendWeixinMediaMessage, getWeixinUploadUrl, WeixinSessionExpiredError } = await import("./api.ts");
+  let response;
+  t.mock.method(globalThis, "fetch", async () => jsonResponse(response));
+  const fixture = { baseUrl: "https://example.test", token: "mock", to: "peer", clientId: "same", item: { type: 4 } };
+  for (const send of [sendWeixinMediaMessage, getWeixinUploadUrl]) {
+    for (response of [{ ret: -14 }, { ret: 0, errcode: -14 }])
+      await assert.rejects(send(fixture), WeixinSessionExpiredError);
+    response = { ret: 0, errcode: 99 };
+    await assert.rejects(send(fixture), /99/);
+  }
+});

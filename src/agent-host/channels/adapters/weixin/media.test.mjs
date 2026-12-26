@@ -176,3 +176,28 @@ test("Weixin image upload encrypts CDN bytes and sends a provider media item", a
   assert.equal(sent.msg.item_list[0].type, 2);
   assert.equal(sent.msg.item_list[0].image_item.media.encrypt_query_param, "download-signed");
 });
+
+test("stopping an account aborts an in-flight CDN request without retry or final send", async (t) => {
+  const abort = new globalThis.AbortController();
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    calls.push(String(url));
+    if (String(url).includes("getuploadurl"))
+      return new globalThis.Response(JSON.stringify({ upload_param: "fixture" }));
+    abort.abort();
+    init.signal.throwIfAborted();
+    throw new Error("signal was not propagated");
+  });
+  await assert.rejects(
+    sendWeixinAttachment({
+      baseUrl: "https://example.test",
+      token: "mock",
+      to: "peer",
+      clientId: "test",
+      attachment: { path: import.meta.filename, kind: "file" },
+      signal: abort.signal,
+    }),
+    { name: "AbortError" },
+  );
+  assert.equal(calls.length, 2);
+});

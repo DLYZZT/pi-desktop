@@ -63,3 +63,12 @@ test("saved picker entries outside the available catalog do not become session w
   reconcile(statuses);
   assert.equal(events.length, 1);
 });
+
+test("unavailable qualified references and globs do not warn about unrelated proxy IDs", () => {
+  const models = ["openrouter", "siliconflow"].map((provider) => ({ provider, id: "deepseek/deepseek-v4-flash" }));
+  const session = {
+    settingsManager: { getEnabledModels: () => ["deepseek/deepseek-v4-flash", "deepseek/*"] },
+    modelRuntime: { getAvailableSnapshot: () => models },
+  };
+  assert.equal(reconcileDiagnosticStatuses(session, [], new Map(), assert.fail).size, 0);
+});

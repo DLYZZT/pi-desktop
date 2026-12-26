@@ -79,6 +79,52 @@ test("a PowerShell-only channel grant requires the elevated-capability confirmat
   assert.deepEqual(saved[0].toolNames, ["powershell"]);
 });
 
+test("a channel snapshot refresh preserves unsaved permissions and incorporates server-side changes", async (t) => {
+  const savedWindow = globalThis.window;
+  const savedAct = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  globalThis.window = {
+    piBridge: {
+      getToolchainState: async () => ({ platform: "darwin", capabilities: {} }),
+      onToolchainState: () => () => {},
+    },
+  };
+  const account = {
+    id: "wx",
+    channel: "weixin",
+    enabled: true,
+    name: "Bot",
+    dmPolicy: "pairing",
+    groupPolicy: "disabled",
+    toolNames: [],
+    allowFrom: [],
+    groupIds: [],
+    groupAllowFrom: [],
+    requireMention: true,
+    configured: true,
+  };
+  const card = (account) => createElement(AccountCard, { account, busy: false });
+  let renderer;
+  t.after(async () => {
+    await act(async () => renderer?.unmount());
+    globalThis.window = savedWindow;
+    globalThis.IS_REACT_ACT_ENVIRONMENT = savedAct;
+  });
+  await act(async () => {
+    renderer = create(card(account));
+  });
+  const dm = () => renderer.root.findAllByType("select")[0];
+  await act(async () => dm().props.onChange({ target: { value: "allowlist" } }));
+  await act(async () => renderer.update(card(structuredClone(account))));
+  assert.equal(dm().props.value, "allowlist");
+  await act(async () => renderer.update(card({ ...account, allowFrom: ["new-peer"] })));
+  assert.equal(dm().props.value, "allowlist");
+  assert.ok(renderer.root.findAllByType("input").some((input) => input.props.value === "new-peer"));
+  await act(async () => renderer.update(card({ ...account, dmPolicy: "allowlist" })));
+  await act(async () => renderer.update(card(account)));
+  assert.equal(dm().props.value, "pairing");
+});
+
 test("Telegram token dialog renders connection failures without closing", () => {
   const html = renderToStaticMarkup(
     createElement(TelegramTokenDialog, {

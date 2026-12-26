@@ -6,7 +6,7 @@ import type {
   DefaultResourceLoader,
 } from "@earendil-works/pi-coding-agent";
 import type { AgentSessionLike } from "../shared/pi-types";
-import { resolveModelScopeFromModels } from "./pi-sdk-core";
+import { enabledScope } from "./enabled-models";
 
 type Loaded = ReturnType<DefaultResourceLoader["getExtensions"]>;
 export type ExtensionDiagnosticStatus = { key: string; text: string };
@@ -40,11 +40,7 @@ function sessionDiagnostics(inner: AgentSessionLike, initial: readonly AgentSess
     diagnostics.push({ type: "warning", message: `Extension "${item.path}" warning: ${item.warning}` });
   const patterns = inner.settingsManager?.getEnabledModels?.();
   if (patterns?.length && inner.modelRuntime.getAvailableSnapshot) {
-    const scope = resolveModelScopeFromModels(patterns, inner.modelRuntime.getAvailableSnapshot());
-    // Picker preferences are shared across sessions and can outlive a provider's available catalog.
-    for (const diagnostic of scope.diagnostics) {
-      if (diagnostic.code !== "no-match") diagnostics.push(diagnostic);
-    }
+    diagnostics.push(...enabledScope(inner.modelRuntime.getAvailableSnapshot(), patterns).diagnostics);
   }
   return projectExtensionDiagnostics(diagnostics);
 }

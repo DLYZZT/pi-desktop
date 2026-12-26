@@ -50,9 +50,11 @@ export class CredentialVault {
   }
 
   get(key: string): Record<string, unknown> | null {
-    this.assertAvailable();
     const encrypted = this.read().entries[validateKey(key)];
+    // On macOS even probing availability can open a blocking Keychain dialog.
+    // An unconfigured account has nothing to decrypt.
     if (!encrypted) return null;
+    this.assertAvailable();
     const plaintext = safeStorage.decryptString(Buffer.from(encrypted, "base64"));
     const parsed = JSON.parse(plaintext) as unknown;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))

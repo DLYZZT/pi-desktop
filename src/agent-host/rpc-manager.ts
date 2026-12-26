@@ -1,5 +1,5 @@
 import { observeBilling } from "./session-billing";
-import { forkMessageSession } from "./session-fork-storage";
+import { publishMessageFork } from "./session-fork-storage";
 import { ExtensionDialogs, type DialogBody } from "./extension-dialogs";
 import { needsTranscriptRefresh } from "./transcript-notices";
 import { applyLiveNoticeSettings } from "./transcript-settings";
@@ -37,11 +37,7 @@ import { browserToolNamesForSnapshot, isBrowserToolName, setBrowserSessionSource
 import { browserCapabilityRuntime } from "./browser-capability-runtime";
 import { browserAgentRuntime } from "./browser-agent-runtime";
 import { reconcileDiagnosticStatuses } from "./extension-diagnostics";
-import {
-  getDesktopSessionExecutionTools,
-  setDesktopSessionExecutionTools,
-  getDefaultStore,
-} from "./session-tool-store";
+import { getDesktopSessionExecutionTools, getDefaultStore } from "./session-tool-store";
 import { withExtensionTools, filterUnapprovedShellTools, dropPendingRestoredTools } from "./tool-activation";
 export { withExtensionTools } from "./tool-activation";
 import { SessionToolPolicy } from "./session-tool-policy";
@@ -53,7 +49,7 @@ import { herdrToolNamesForRuntime, isHerdrToolName } from "./herdr/tools";
 import { SessionPromptPolicy } from "./session-prompt-policy";
 import { desktopSessionExtensions } from "./desktop-session-extensions";
 import { peekMcpService } from "./mcp/runtime";
-import { getDesktopSessionMcpExecutionTools, copyDesktopMcpTools } from "./session-tool-store";
+import { getDesktopSessionMcpExecutionTools, copyDesktopMcpToolsLocked } from "./session-tool-store";
 import { SessionExecutionHistory } from "./session-execution-history";
 import { createDesktopAgentSessionServices as createAgentSessionServices } from "./desktop-session-services";
 import { promptChannelTurn, cancelChannelAttachmentContext } from "./channel-attachment-context";
@@ -724,25 +720,25 @@ export class AgentSessionWrapper {
         const entry = sessionManager.getEntry(entryId);
         if (!entry) throw new Error("Invalid entry ID for forking");
 
-        const { file: newSessionFile, manager: forkManager } = forkMessageSession(
-          sessionManager.getCwd(),
-          sessionManager.getSessionDir(),
-          currentSessionFile,
-          entry.parentId,
-        );
-        const newSessionId = forkManager.getSessionId();
-        await this.executionHistory?.store.copyBranch(
-          newSessionId,
-          new Set(forkManager.getBranch().map((entry) => entry.id)),
-        );
         const selected = filterUnapprovedShellTools(
           this.requestedToolNames ?? this.inner.getActiveToolNames(),
           this.requestedToolNames,
         );
-        await getDefaultStore().writeLock.run(() => this.persistToolNames(newSessionId, selected));
-        const execution = this.toolPolicy?.getExecution();
-        if (execution) await setDesktopSessionExecutionTools(newSessionId, execution);
-        await copyDesktopMcpTools(this.sessionId, newSessionId);
+        const { id: newSessionId, file: newSessionFile } = await publishMessageFork(
+          sessionManager.getCwd(),
+          sessionManager.getSessionDir(),
+          currentSessionFile,
+          entry.parentId,
+          this.executionHistory?.store,
+          (id, publish) =>
+            getDefaultStore().publishMessageFork(id, () => {
+              this.persistToolNames(id, selected);
+              const execution = this.toolPolicy?.getExecution();
+              if (execution) getDefaultStore().locked.setExecution(id, execution);
+              copyDesktopMcpToolsLocked(this.sessionId, id);
+              publish();
+            }),
+        );
         cacheSessionPath(newSessionId, newSessionFile);
         await this.dispose({ abort: true, reason: "fork" });
         return { cancelled: false, newSessionId };
@@ -1449,7 +1445,7 @@ export async function startRpcSession(
 
     // Build services first so extension-registered providers are available
     // before the SDK restores the saved model from the session file.
-    const promptPolicy = new SessionPromptPolicy(selection.toolNames?.length === 0);
+    const promptPolicy = new SessionPromptPolicy(selection.toolNames?.length === 0, sessionManager);
     const modelSelection = new SessionModelSelection();
     const services = await createAgentSessionServices(
       {

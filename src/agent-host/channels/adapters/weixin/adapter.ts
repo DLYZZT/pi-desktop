@@ -12,6 +12,7 @@ import { safeChannelError } from "../../redaction";
 import {
   WEIXIN_DEFAULT_BASE_URL,
   WeixinSessionExpiredError,
+  retryWeixinRequest,
   bodyFromWeixinMessage,
   getTypingTicket,
   getUpdates,
@@ -36,6 +37,7 @@ type ActiveLogin = {
 };
 
 const LOGIN_TTL_MS = 5 * 60_000;
+const MAX_PENDING_MESSAGES = 16;
 
 function loginEvent(
   sessionKey: string,
@@ -56,13 +58,48 @@ export class WeixinAdapter implements ChannelAdapter {
   readonly id = "weixin" as const;
   private readonly logins = new Map<string, ActiveLogin>();
   private readonly typingTickets = new Map<string, string>();
-  private readonly pendingMedia = new Map<string, WeixinMessage>();
+  private readonly pendingMedia = new WeakMap<InboundEnvelope, WeixinMessage>();
+  private readonly lastDelivery = new Map<string, number>();
+  private readonly inFlight = new Map<string, Promise<void>>();
+  private readonly pollers = new Map<string, AbortSignal>();
 
   constructor(private readonly sleep: (ms: number, signal: AbortSignal) => Promise<unknown> = abortableDelay) {}
 
   async start(context: AdapterStartContext): Promise<void> {
     const { account, secret, signal, state, onInbound, onStatus, log } = context;
+    this.pollers.set(account.id, signal);
     let cursor = state.getCursor(account.id);
+    // A pending task pins the cursor immediately before its batch. Map order
+    // lets completed batches advance without skipping an older outstanding turn.
+    const pending = new Map<Promise<void>, string>();
+    let wake: (() => void) | undefined;
+    const checkpoint = () => {
+      if (this.pollers.get(account.id) !== signal) return;
+      const safeCursor = pending.values().next().value ?? cursor;
+      if (safeCursor !== state.getCursor(account.id)) state.setCursor(account.id, safeCursor);
+    };
+    const track = (task: Promise<void>) => {
+      if (pending.has(task)) return;
+      pending.set(task, cursor);
+      void task
+        .finally(() => {
+          pending.delete(task);
+          wake?.();
+          checkpoint();
+        })
+        .catch((error) => log(`微信消息进度保存失败：${safeChannelError(error)}`));
+    };
+    // Only one poll loop can wait here. Avoid attaching another Promise.race
+    // listener to the longest running turn each time a shorter turn finishes.
+    const waitForSlot = () =>
+      new Promise<void>((resolve) => {
+        wake = () => {
+          signal.removeEventListener("abort", wake!);
+          wake = undefined;
+          resolve();
+        };
+        signal.addEventListener("abort", wake, { once: true });
+      });
     let timeoutMs = 35_000;
     let failures = 0;
     onStatus({ state: "starting", connected: false, lastStartAt: Date.now(), retryCount: 0 });
@@ -90,11 +127,19 @@ export class WeixinAdapter implements ChannelAdapter {
           onStatus({ state: "running", connected: true, lastEventAt: Date.now(), retryCount: 0, lastError: undefined });
 
           for (const message of response.msgs ?? []) {
+            if (!signal.aborted && pending.size >= MAX_PENDING_MESSAGES) await waitForSlot();
+            if (signal.aborted) break;
             if (message.message_type === WeixinMessageType.BOT) continue;
             const peerId = message.from_user_id?.trim();
             if (!peerId) continue;
             const eventId = String(message.message_id ?? message.seq ?? `${peerId}:${message.create_time_ms ?? 0}`);
             if (state.isProcessed(account.id, eventId)) continue;
+            const key = account.id + "\u0000" + eventId;
+            const existing = this.inFlight.get(key);
+            if (existing) {
+              track(existing);
+              continue;
+            }
             const normalized = bodyFromWeixinMessage(message);
             const envelope: InboundEnvelope = {
               id: eventId,
@@ -112,21 +157,28 @@ export class WeixinAdapter implements ChannelAdapter {
             };
             if (message.context_token) state.setContextToken(account.id, peerId, message.context_token);
             onStatus({ lastInboundAt: Date.now(), lastEventAt: Date.now() });
-            this.pendingMedia.set(envelope.id, message);
-            try {
-              await onInbound(envelope);
-            } catch (error) {
-              log(`微信入站消息处理失败（event ${eventId.slice(0, 128)}）：${safeChannelError(error)}`);
-            } finally {
-              this.pendingMedia.delete(envelope.id);
-            }
-            state.markProcessed(account.id, eventId);
+            this.pendingMedia.set(envelope, message);
+            const task = Promise.resolve()
+              .then(() => onInbound(envelope))
+              .catch((error) => {
+                log(`微信入站消息处理失败（event ${eventId.slice(0, 128)}）：${safeChannelError(error)}`);
+              })
+              .then(() => {
+                state.markProcessed(account.id, eventId);
+              })
+              .finally(() => {
+                this.pendingMedia.delete(envelope);
+                this.inFlight.delete(key);
+              });
+            this.inFlight.set(key, task);
+            track(task);
           }
 
-          if (response.get_updates_buf && response.get_updates_buf !== cursor) {
-            cursor = response.get_updates_buf;
-            state.setCursor(account.id, cursor);
-          }
+          if (signal.aborted) break;
+          if (response.get_updates_buf) cursor = response.get_updates_buf;
+          checkpoint();
+          // Yield once before starting the next poll, including for immediate responses.
+          await new Promise<void>((resolve) => setImmediate(resolve));
         } catch (error) {
           if (signal.aborted) break;
           if (error instanceof WeixinSessionExpiredError) throw error;
@@ -143,8 +195,11 @@ export class WeixinAdapter implements ChannelAdapter {
         }
       }
     } finally {
-      await notifyLifecycle({ baseUrl: secret.baseUrl, token: secret.token, event: "stop" }).catch(() => undefined);
-      onStatus({ state: "stopped", connected: false });
+      if (this.pollers.get(account.id) === signal) {
+        this.pollers.delete(account.id);
+        await notifyLifecycle({ baseUrl: secret.baseUrl, token: secret.token, event: "stop" }).catch(() => undefined);
+        if (!this.pollers.has(account.id)) onStatus({ state: "stopped", connected: false });
+      }
     }
   }
 
@@ -152,29 +207,33 @@ export class WeixinAdapter implements ChannelAdapter {
     const chunks = splitChannelText(context.text);
     if (chunks.length === 0 && !context.attachments?.length) throw new Error("Cannot send an empty Weixin message");
     let clientId = "";
-    for (const chunk of chunks) {
+    const signal = this.pollers.get(context.account.id) ?? new AbortController().signal;
+    const key = context.account.id + "\u0000" + context.peerId;
+    for (const [peer, at] of this.lastDelivery) if (Date.now() - at >= 1_000) this.lastDelivery.delete(peer);
+    const nextItem = async () => {
+      const last = this.lastDelivery.get(key);
+      const wait = clientId ? 1_000 : last === undefined ? 0 : 1_000 - (Date.now() - last);
+      if (wait > 0) await this.sleep(wait, signal);
+      signal.throwIfAborted();
       clientId = randomUUID();
-      await sendText({
+      return {
         baseUrl: context.secret.baseUrl,
         token: context.secret.token,
         to: context.peerId,
-        text: chunk,
         contextToken: context.contextToken,
         runId: context.runId,
         clientId,
-      });
+        signal,
+      };
+    };
+    for (const chunk of chunks) {
+      const params = await nextItem();
+      await retryWeixinRequest(() => sendText({ ...params, text: chunk }), signal, this.sleep);
+      this.lastDelivery.set(key, Date.now());
     }
     for (const attachment of context.attachments ?? []) {
-      clientId = randomUUID();
-      await sendWeixinAttachment({
-        baseUrl: context.secret.baseUrl,
-        token: context.secret.token,
-        to: context.peerId,
-        attachment,
-        contextToken: context.contextToken,
-        runId: context.runId,
-        clientId,
-      });
+      await sendWeixinAttachment({ ...(await nextItem()), attachment, sleep: this.sleep });
+      this.lastDelivery.set(key, Date.now());
     }
     return {
       id: randomUUID(),
@@ -187,7 +246,7 @@ export class WeixinAdapter implements ChannelAdapter {
   }
 
   async downloadInbound(context: Parameters<NonNullable<ChannelAdapter["downloadInbound"]>>[0]) {
-    const message = this.pendingMedia.get(context.envelope.id);
+    const message = this.pendingMedia.get(context.envelope);
     if (!message) throw new Error("微信附件上下文已过期，请重新发送");
     return downloadWeixinAttachments(message);
   }

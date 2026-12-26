@@ -1,13 +1,19 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { getAgentSessionSource } from "./session-source";
 
 const TOOLCHAIN_SECTION = /\n*<pi-desktop-toolchain revision="\d+">[\s\S]*?<\/pi-desktop-toolchain>\n*/g;
+const SVG_HINT =
+  "Desktop can preview static, self-contained diagrams in fenced `svg` blocks. Use a viewBox and no scripts or external resources.";
 
 /** Session-local prompt policy. The SDK owns the transcript and provider prompt. */
 export class SessionPromptPolicy {
   private forceEmpty: boolean;
   private toolchainPrompt = "";
 
-  constructor(forceEmpty: boolean) {
+  constructor(
+    forceEmpty: boolean,
+    private readonly manager?: object,
+  ) {
     this.forceEmpty = forceEmpty;
   }
 
@@ -25,9 +31,9 @@ export class SessionPromptPolicy {
 
   resolve(systemPrompt: string): string {
     if (this.forceEmpty) return "";
-    if (!this.toolchainPrompt) return systemPrompt;
-    const base = systemPrompt.replace(TOOLCHAIN_SECTION, "").trimEnd();
-    return `${base}\n\n${this.toolchainPrompt}`.trim();
+    const local = this.manager && getAgentSessionSource(this.manager) === "local";
+    const base = systemPrompt.replace(SVG_HINT, "").replace(TOOLCHAIN_SECTION, "").trimEnd();
+    return [base, this.toolchainPrompt, local ? SVG_HINT : ""].filter(Boolean).join("\n\n");
   }
 }
 

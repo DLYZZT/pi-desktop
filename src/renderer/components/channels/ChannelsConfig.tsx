@@ -1,6 +1,7 @@
 import { ChannelToolSelection } from "./ChannelToolSelection";
 import { QRCodeSVG } from "@rc-component/qrcode";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useChannelSnapshot } from "./useChannelSnapshot";
 import type {
   ChannelAccountConfig,
   ChannelAccountView,
@@ -15,11 +16,10 @@ import type {
 } from "@shared/channel-types";
 import { FEISHU_REQUIRED_TENANT_SCOPES } from "@shared/feishu-app";
 import type { SessionInfo } from "@contract/types";
-import { call, listSessions, subscribe } from "@/lib/api-client";
+import { call } from "@/lib/api-client";
 import { copyText } from "@/lib/clipboard";
 import { useI18n } from "@/i18n";
 
-const EMPTY: ChannelsSnapshot = { accounts: [], statuses: [], pairings: [], bindings: [], activities: [] };
 const TELEGRAM_BASE_URL = "https://api.telegram.org";
 const FEISHU_BASE_URLS: Record<FeishuDomain, string> = {
   feishu: "https://open.feishu.cn",
@@ -128,47 +128,38 @@ function channelAccent(channel: ChannelAccountConfig["channel"]): string {
   return "#07c160";
 }
 
+type ChannelAction = () => Promise<ChannelsSnapshot | { ok: true } | void>;
+
+function IdListInput({ label, ids, onChange }: { label: string; ids: string[]; onChange: (ids: string[]) => void }) {
+  // Keep delimiters visible while typing. The draft always holds usable IDs,
+  // even when the user saves with the input still focused.
+  const [raw, setRaw] = useState<string | null>(null);
+  return (
+    <input
+      aria-label={label}
+      style={inputStyle}
+      value={raw ?? ids.join(", ")}
+      onChange={(event) => {
+        const value = event.target.value;
+        setRaw(value);
+        onChange([...new Set(value.split(/[,，\s]+/u).filter(Boolean))]);
+      }}
+      onBlur={() => setRaw(null)}
+    />
+  );
+}
+
 export function ChannelsConfig({ onSnapshotChange }: { onSnapshotChange?: (snapshot: ChannelsSnapshot) => void }) {
   const { t } = useI18n();
-  const [snapshot, setSnapshot] = useState<ChannelsSnapshot>(EMPTY);
-  const [sessions, setSessions] = useState<SessionInfo[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { snapshot, applySnapshot, sessions, loading, error, setError, login, setLogin, refresh } =
+    useChannelSnapshot(onSnapshotChange);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [login, setLogin] = useState<ChannelLoginEvent | null>(null);
   const [verificationCode, setVerificationCode] = useState("");
   const [telegramDialogOpen, setTelegramDialogOpen] = useState(false);
   const [telegramError, setTelegramError] = useState("");
   const [feishuDialogOpen, setFeishuDialogOpen] = useState(false);
   const [feishuError, setFeishuError] = useState("");
   const [feishuScanDomain, setFeishuScanDomain] = useState<FeishuDomain>("feishu");
-
-  const refresh = useCallback(async () => {
-    try {
-      const [channels, sessionResult] = await Promise.all([call("channels.list"), listSessions()]);
-      setSnapshot(channels);
-      onSnapshotChange?.(channels);
-      setSessions(sessionResult.sessions);
-      setError("");
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setLoading(false);
-    }
-  }, [onSnapshotChange]);
-
-  useEffect(() => {
-    void refresh();
-    const unsubs: Array<() => void> = [];
-    void Promise.all([
-      subscribe("channels.status", "*", () => void refresh()),
-      subscribe("channels.pairing", "*", () => void refresh()),
-      subscribe("channels.binding", "*", () => void refresh()),
-      subscribe("channels.activity", "*", () => void refresh()),
-      subscribe("channels.login", "*", (event) => setLogin(event)),
-    ]).then((items) => unsubs.push(...items));
-    return () => unsubs.forEach((unsubscribe) => unsubscribe());
-  }, [refresh]);
 
   useEffect(() => {
     if (
@@ -201,22 +192,22 @@ export function ChannelsConfig({ onSnapshotChange }: { onSnapshotChange?: (snaps
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [login, refresh]);
+  }, [login, refresh, setLogin]);
 
   const run = useCallback(
-    async (task: () => Promise<unknown>) => {
+    async (task: ChannelAction) => {
       setBusy(true);
       setError("");
       try {
-        await task();
-        await refresh();
+        const result = await task();
+        if (result && "accounts" in result) applySnapshot(result);
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : String(cause));
       } finally {
         setBusy(false);
       }
     },
-    [refresh],
+    [applySnapshot, setError],
   );
 
   const beginLogin = () =>
@@ -273,8 +264,7 @@ export function ChannelsConfig({ onSnapshotChange }: { onSnapshotChange?: (snaps
         credential: { token, providerAccountId: accountId, baseUrl: TELEGRAM_BASE_URL },
       });
       const next = await call("channels.accountConnect", { account });
-      setSnapshot(next);
-      onSnapshotChange?.(next);
+      applySnapshot(next);
       setTelegramDialogOpen(false);
     } catch (cause) {
       setTelegramError(cause instanceof Error ? cause.message : String(cause));
@@ -323,8 +313,7 @@ export function ChannelsConfig({ onSnapshotChange }: { onSnapshotChange?: (snaps
         },
       });
       const next = await call("channels.accountConnect", { account });
-      setSnapshot(next);
-      onSnapshotChange?.(next);
+      applySnapshot(next);
       setFeishuDialogOpen(false);
     } catch (cause) {
       setFeishuError(cause instanceof Error ? cause.message : String(cause));
@@ -466,7 +455,9 @@ export function ChannelsConfig({ onSnapshotChange }: { onSnapshotChange?: (snaps
                         baseUrl: account.baseUrl || TELEGRAM_BASE_URL,
                       },
                     });
-                    await call("channels.accountUpsert", {
+                    // Token rotation must not silently save pending permission edits.
+                    // Merge the authoritative credentials into the draft through AccountCard.
+                    const updated = await call("channels.accountUpsert", {
                       account: {
                         ...account,
                         enabled: true,
@@ -476,6 +467,7 @@ export function ChannelsConfig({ onSnapshotChange }: { onSnapshotChange?: (snaps
                         updatedAt: new Date().toISOString(),
                       },
                     });
+                    applySnapshot(updated);
                     return probe;
                   }}
                   onUpdateFeishuCredential={async (nextAccount, appSecret) => {
@@ -512,7 +504,7 @@ export function ChannelsConfig({ onSnapshotChange }: { onSnapshotChange?: (snaps
                         baseUrl: FEISHU_BASE_URLS[domain],
                       },
                     });
-                    await call("channels.accountUpsert", {
+                    const updated = await call("channels.accountUpsert", {
                       account: {
                         ...nextAccount,
                         appId,
@@ -524,7 +516,7 @@ export function ChannelsConfig({ onSnapshotChange }: { onSnapshotChange?: (snaps
                         updatedAt: new Date().toISOString(),
                       },
                     });
-                    await refresh();
+                    applySnapshot(updated);
                     return probe;
                   }}
                   onTestSend={(peerId, message) =>
@@ -626,7 +618,20 @@ export function AccountCard({
   const [feishuAppSecret, setFeishuAppSecret] = useState("");
   const [updatingToken, setUpdatingToken] = useState(false);
   const [probeFeedback, setProbeFeedback] = useState<{ ok: boolean; message: string; at: number } | null>(null);
-  useEffect(() => setDraft(account), [account]);
+  const previousAccount = useRef(account);
+  useEffect(() => {
+    const previous = previousAccount.current;
+    previousAccount.current = account;
+    // Snapshots are cloned over IPC. Keep local edits while accepting changes
+    // to untouched fields (for example, a newly approved peer).
+    setDraft((current) => {
+      if (previous.id !== account.id || current === previous) return account;
+      const edits = Object.entries(current).filter(
+        ([key, value]) => JSON.stringify(value) !== JSON.stringify(previous[key as keyof ChannelAccountConfig]),
+      );
+      return { ...account, ...Object.fromEntries(edits) };
+    });
+  }, [account]);
   useEffect(() => {
     if (!probeFeedback) return;
     const timer = setTimeout(() => setProbeFeedback(null), 8_000);
@@ -771,19 +776,10 @@ export function AccountCard({
           </select>
         </Field>
         <Field label={t("allowedUserIds", "Allowed user IDs")}>
-          <input
-            aria-label={t("allowedUserIds", "Allowed user IDs")}
-            style={inputStyle}
-            value={draft.allowFrom.join(", ")}
-            onChange={(event) =>
-              setDraft({
-                ...draft,
-                allowFrom: event.target.value
-                  .split(",")
-                  .map((item) => item.trim())
-                  .filter(Boolean),
-              })
-            }
+          <IdListInput
+            label={t("allowedUserIds", "Allowed user IDs")}
+            ids={draft.allowFrom}
+            onChange={(allowFrom) => setDraft({ ...draft, allowFrom })}
           />
         </Field>
         <Field label={t("groupAccess", "Group access")}>
@@ -801,35 +797,17 @@ export function AccountCard({
           </select>
         </Field>
         <Field label={t("allowedGroupIds", "Allowed group IDs")}>
-          <input
-            aria-label={t("allowedGroupIds", "Allowed group IDs")}
-            style={inputStyle}
-            value={draft.groupIds.join(", ")}
-            onChange={(event) =>
-              setDraft({
-                ...draft,
-                groupIds: event.target.value
-                  .split(",")
-                  .map((item) => item.trim())
-                  .filter(Boolean),
-              })
-            }
+          <IdListInput
+            label={t("allowedGroupIds", "Allowed group IDs")}
+            ids={draft.groupIds}
+            onChange={(groupIds) => setDraft({ ...draft, groupIds })}
           />
         </Field>
         <Field label={t("allowedGroupSenderIds", "Allowed group sender IDs")}>
-          <input
-            aria-label={t("allowedGroupSenderIds", "Allowed group sender IDs")}
-            style={inputStyle}
-            value={draft.groupAllowFrom.join(", ")}
-            onChange={(event) =>
-              setDraft({
-                ...draft,
-                groupAllowFrom: event.target.value
-                  .split(",")
-                  .map((item) => item.trim())
-                  .filter(Boolean),
-              })
-            }
+          <IdListInput
+            label={t("allowedGroupSenderIds", "Allowed group sender IDs")}
+            ids={draft.groupAllowFrom}
+            onChange={(groupAllowFrom) => setDraft({ ...draft, groupAllowFrom })}
           />
         </Field>
         <Field label={t("groupMentionRequired", "Group mention required")}>
@@ -978,7 +956,7 @@ export function AccountCard({
       <div style={{ display: "flex", flexWrap: "wrap", gap: 7, marginTop: 13 }}>
         <button
           type="button"
-          disabled={busy}
+          disabled={busy || updatingToken}
           style={buttonStyle(true)}
           onClick={() => {
             const elevated =
@@ -1089,7 +1067,7 @@ function PairingSection({
 }: {
   snapshot: ChannelsSnapshot;
   busy: boolean;
-  run: (task: () => Promise<unknown>) => Promise<void>;
+  run: (task: ChannelAction) => Promise<void>;
 }) {
   const { language, t } = useI18n();
   return (
@@ -1155,7 +1133,7 @@ function BindingsSection({
   snapshot: ChannelsSnapshot;
   sessions: SessionInfo[];
   busy: boolean;
-  run: (task: () => Promise<unknown>) => Promise<void>;
+  run: (task: ChannelAction) => Promise<void>;
 }) {
   const { t } = useI18n();
   return (
@@ -1182,7 +1160,7 @@ function BindingRow({
   binding: ChannelBinding;
   sessions: SessionInfo[];
   busy: boolean;
-  run: (task: () => Promise<unknown>) => Promise<void>;
+  run: (task: ChannelAction) => Promise<void>;
 }) {
   const { t } = useI18n();
   const [sessionId, setSessionId] = useState(binding.sessionId ?? "");

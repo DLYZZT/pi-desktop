@@ -353,3 +353,24 @@ test("a proven declaration cannot validate an unrelated legacy execution alias a
   assert.equal(store.mcpIdentityMatches("fixture", canonical), false);
   assert.deepEqual(store.getMcpDeclaration("fixture"), [canonical]);
 });
+
+test("ordinary fork rolls back a failed publication without touching the source or existing grants", async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), "pi-message-fork-grants-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = path.join(root, "permissions.json"),
+    store = new DesktopSessionToolStore(file);
+  await store.set("parent", ["read"]);
+  const original = readFileSync(file);
+  await assert.rejects(
+    store.publishMessageFork("child", () => {
+      store.locked.set("child", ["read"]);
+      store.locked.setExecution("child", ["read"]);
+      throw new Error("publication failed");
+    }),
+    /publication failed/,
+  );
+  assert.deepEqual(readFileSync(file), original);
+  assert.equal(store.get("child"), undefined);
+  await assert.rejects(store.publishMessageFork("parent", assert.fail), { code: "CONFLICT" });
+  assert.deepEqual(store.get("parent"), ["read"]);
+});

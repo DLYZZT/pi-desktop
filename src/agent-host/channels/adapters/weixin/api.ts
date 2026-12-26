@@ -1,3 +1,4 @@
+import { abortableDelay } from "../../../../shared/abortable-delay.ts";
 import { randomBytes } from "node:crypto";
 import type {
   WeixinMessage,
@@ -15,6 +16,7 @@ const WEIXIN_APP_ID = "bot";
 const WEIXIN_CLIENT_VERSION = (2 << 16) | (4 << 8) | 6;
 const DEFAULT_TIMEOUT_MS = 15_000;
 const STALE_TOKEN_CODE = -14;
+export class WeixinTransientError extends Error {}
 
 export class WeixinSessionExpiredError extends Error {
   constructor() {
@@ -31,6 +33,39 @@ function hasExpiredSessionCode(body: unknown): boolean {
   );
 }
 
+type DeliveryStatus = { ret?: number; errcode?: number; errmsg?: string };
+
+function assertDelivered(result: DeliveryStatus): void {
+  if (hasExpiredSessionCode(result)) throw new WeixinSessionExpiredError();
+  if (result.ret || result.errcode)
+    throw new Error(`Weixin send failed: ${result.errmsg ?? (result.errcode || result.ret)}`);
+}
+
+export function transientStatus(status: number): boolean {
+  return status === 408 || status === 429 || status >= 500;
+}
+
+/** Retry one transport step with stable input, never a whole turn or an already delivered item. */
+export async function retryWeixinRequest<T>(
+  send: () => Promise<T>,
+  signal: AbortSignal,
+  sleep: (ms: number, signal: AbortSignal) => Promise<unknown> = abortableDelay,
+): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted();
+    try {
+      return await send();
+    } catch (error) {
+      const transient =
+        error instanceof WeixinTransientError ||
+        error instanceof TypeError ||
+        (error instanceof Error && error.name === "AbortError");
+      if (!transient || signal.aborted || attempt >= 2) throw error;
+      await sleep(1_000 * 2 ** attempt, signal);
+    }
+  }
+}
+
 function httpResponseError(status: number, text: string): Error {
   let body: unknown;
   try {
@@ -41,7 +76,8 @@ function httpResponseError(status: number, text: string): Error {
   if (hasExpiredSessionCode(body) || ((status === 401 || status === 403) && text.includes("凭证已失效"))) {
     return new WeixinSessionExpiredError();
   }
-  return new Error(`Weixin API ${status}: ${text.slice(0, 160)}`);
+  const ErrorType = transientStatus(status) ? WeixinTransientError : Error;
+  return new ErrorType(`Weixin API ${status}: ${text.slice(0, 160)}`);
 }
 
 function commonHeaders(): Record<string, string> {
@@ -177,10 +213,12 @@ export async function sendText(params: {
   contextToken?: string;
   runId?: string;
   clientId: string;
+  signal?: AbortSignal;
 }): Promise<void> {
-  const response = await requestJson<{ ret?: number; errmsg?: string }>({
+  const response = await requestJson<{ ret?: number; errcode?: number; errmsg?: string }>({
     baseUrl: params.baseUrl,
     endpoint: "ilink/bot/sendmessage",
+    signal: params.signal,
     method: "POST",
     token: params.token,
     body: {
@@ -197,7 +235,7 @@ export async function sendText(params: {
       base_info: baseInfo(),
     },
   });
-  if (response.ret && response.ret !== 0) throw new Error(`Weixin send failed: ${response.errmsg ?? response.ret}`);
+  assertDelivered(response);
 }
 
 export async function getWeixinUploadUrl(params: {
@@ -210,8 +248,10 @@ export async function getWeixinUploadUrl(params: {
   rawMd5: string;
   encryptedSize: number;
   aesKeyHex: string;
+  signal?: AbortSignal;
 }): Promise<WeixinUploadUrlResponse> {
-  return requestJson<WeixinUploadUrlResponse>({
+  const result = await requestJson<WeixinUploadUrlResponse & DeliveryStatus>({
+    signal: params.signal,
     baseUrl: params.baseUrl,
     endpoint: "ilink/bot/getuploadurl",
     method: "POST",
@@ -228,6 +268,8 @@ export async function getWeixinUploadUrl(params: {
       base_info: baseInfo(),
     },
   });
+  assertDelivered(result);
+  return result;
 }
 
 export async function sendWeixinMediaMessage(params: {
@@ -239,11 +281,13 @@ export async function sendWeixinMediaMessage(params: {
   contextToken?: string;
   runId?: string;
   clientId: string;
+  signal?: AbortSignal;
 }): Promise<void> {
   const itemList: WeixinMessageItem[] = [];
   if (params.text?.trim()) itemList.push({ type: 1, text_item: { text: params.text } });
   itemList.push(params.item);
-  const response = await requestJson<{ ret?: number; errmsg?: string }>({
+  const response = await requestJson<DeliveryStatus>({
+    signal: params.signal,
     baseUrl: params.baseUrl,
     endpoint: "ilink/bot/sendmessage",
     method: "POST",
@@ -262,8 +306,7 @@ export async function sendWeixinMediaMessage(params: {
       base_info: baseInfo(),
     },
   });
-  if (response.ret && response.ret !== 0)
-    throw new Error(`Weixin media send failed: ${response.errmsg ?? response.ret}`);
+  assertDelivered(response);
 }
 
 export async function getTypingTicket(params: {

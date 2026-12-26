@@ -13,18 +13,16 @@ import {
 import { importTestBundle } from "#test-bundle";
 import { createDeferred } from "#test-timing";
 
-const { AgentSessionWrapper, SessionPromptPolicy, createDesktopPromptExtension } = await importTestBundle(
-  "pi-session-prompt-policy",
-  {
+const { AgentSessionWrapper, SessionPromptPolicy, createDesktopPromptExtension, setAgentSessionSource } =
+  await importTestBundle("pi-session-prompt-policy", {
     packages: "external",
     stdin: {
       contents:
-        'export { AgentSessionWrapper } from "./rpc-manager.ts"; export { SessionPromptPolicy, createDesktopPromptExtension } from "./session-prompt-policy.ts";',
+        'export { AgentSessionWrapper } from "./rpc-manager.ts"; export { SessionPromptPolicy, createDesktopPromptExtension } from "./session-prompt-policy.ts"; export {setAgentSessionSource} from "./session-source.ts";',
       resolveDir: import.meta.dirname,
       loader: "ts",
     },
-  },
-);
+  });
 
 async function createFixture(t, initialTools, additionalExtensions = []) {
   const directory = mkdtempSync(path.join(tmpdir(), "pi-desktop-prompt-"));
@@ -95,6 +93,20 @@ function requestPrompt(context) {
 function requestToolNames(context) {
   return (context.tools ?? ai.getCurrentTools?.(context.messages) ?? []).map((tool) => tool.name);
 }
+
+test("the SVG capability is advertised once and only for local desktop turns with a prompt", () => {
+  const manager = {};
+  const policy = new SessionPromptPolicy(false, manager);
+  setAgentSessionSource(manager, "local");
+  const local = policy.resolve("Original");
+  assert.match(local, /fenced `svg`/);
+  assert.equal(policy.resolve(local), local);
+  setAgentSessionSource(manager, "channel");
+  assert.equal(policy.resolve(local), "Original");
+  setAgentSessionSource(manager, "local");
+  policy.setForceEmpty(true);
+  assert.equal(policy.resolve(local), "");
+});
 
 test("Desktop toolchain prompt reaches real SDK requests after user extensions and updates once", async (t) => {
   const extension = {

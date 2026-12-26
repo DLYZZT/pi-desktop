@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
   createReadStream,
+  existsSync,
   fstatSync,
   lstatSync,
   mkdirSync,
@@ -13,7 +14,7 @@ import {
   unlinkSync,
   type BigIntStats,
 } from "node:fs";
-import { mkdir, open, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, open, readFile, rm, stat, writeFile, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import type {
@@ -42,6 +43,14 @@ export interface ForkHistoryOwnership {
   journal: string;
 }
 
+async function readFullyAt(handle: FileHandle, buffer: Buffer, position: number): Promise<void> {
+  for (let offset = 0; offset < buffer.length;) {
+    const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, position + offset);
+    if (!bytesRead) throw new Error("Unexpected end of file while reading execution history");
+    offset += bytesRead;
+  }
+}
+
 function safeId(value: string): string {
   if (!/^[a-zA-Z0-9_-]{1,128}$/u.test(value)) throw new Error("Invalid execution-history session ID");
   return value;
@@ -62,6 +71,10 @@ export class ExecutionLogStore {
     this.sessionId = safeId(sessionId);
     this.directory = path.join(root, "tool-executions", sessionId);
     this.journal = path.join(root, "tool-executions", `${sessionId}.jsonl`);
+  }
+
+  forkTarget(id: string) {
+    return new ExecutionLogStore(id, this.root);
   }
 
   journalStat() {
@@ -103,67 +116,85 @@ export class ExecutionLogStore {
     if (this.owns(this.directory, ownership.directory)) rmSync(this.directory, { recursive: true });
   }
 
+  /** Read a fixed byte range. A damaged line never hides later, independently framed records. */
+  private async scanJournal(visit: (entry: ToolExecutionRecord) => void | Promise<void>) {
+    let complete = !existsSync(path.join(this.directory, "incomplete"));
+    let truncatedTail = false;
+    const size = Number(this.journalStat()?.size ?? 0n);
+    if (!size) return { complete, truncatedTail };
+    const lines = createInterface({
+      input: createReadStream(this.journal, { encoding: "utf8", end: size - 1 }),
+      crlfDelay: Infinity,
+    });
+    for await (const line of lines) {
+      truncatedTail = false;
+      if (!line.trim()) continue;
+      let entry: ToolExecutionRecord;
+      try {
+        entry = JSON.parse(line) as ToolExecutionRecord;
+      } catch {
+        truncatedTail = true;
+        complete = false;
+        continue;
+      }
+      if (
+        !entry ||
+        typeof entry !== "object" ||
+        entry.schemaVersion !== 1 ||
+        entry.sessionId !== this.sessionId ||
+        typeof entry.executionId !== "string" ||
+        !Number.isSafeInteger(entry.sequence) ||
+        entry.sequence < 1 ||
+        typeof entry.toolName !== "string" ||
+        !(isTerminalExecution(entry.status) || entry.status === "requested" || entry.status === "running")
+      ) {
+        complete = false;
+        continue;
+      }
+      this.sequence = Math.max(this.sequence, entry.sequence);
+      const work = visit(entry);
+      if (work) await work;
+    }
+    // A malformed, newline-terminated record is corruption, not a partial append.
+    if (truncatedTail) {
+      const handle = await open(this.journal, "r");
+      try {
+        const last = Buffer.alloc(1);
+        await readFullyAt(handle, last, size - 1);
+        truncatedTail = last[0] !== 10 && last[0] !== 13;
+      } finally {
+        await handle.close();
+      }
+    }
+    return { complete, truncatedTail };
+  }
+
   async readLatest(
     query: ExecutionQuery = {},
     anchorIds?: ReadonlySet<string>,
     filter?: { source?: string; excludeTool?: string; toolNames?: ReadonlySet<string>; project?: boolean },
   ): Promise<ExecutionHistoryPage> {
     const latest = new Map<string, ToolExecutionRecord>();
-    let complete = true,
-      truncatedTail = false;
-    try {
-      const size = (await stat(this.journal)).size;
-      if (!size) return { records: [], complete: true, truncatedTail: false };
-      const lines = createInterface({
-        input: createReadStream(this.journal, { encoding: "utf8", end: size - 1 }),
-        crlfDelay: Infinity,
-      });
-      for await (const line of lines) {
-        if (!line.trim()) continue;
-        let entry: ToolExecutionRecord;
-        try {
-          entry = JSON.parse(line) as ToolExecutionRecord;
-        } catch {
-          truncatedTail = true;
-          complete = false;
-          continue;
-        }
-        if (
-          !entry ||
-          typeof entry !== "object" ||
-          entry.schemaVersion !== 1 ||
-          entry.sessionId !== this.sessionId ||
-          typeof entry.executionId !== "string" ||
-          !Number.isSafeInteger(entry.sequence) ||
-          entry.sequence < 1 ||
-          typeof entry.toolName !== "string" ||
-          !(isTerminalExecution(entry.status) || entry.status === "requested" || entry.status === "running")
-        ) {
-          complete = false;
-          continue;
-        }
-        this.sequence = Math.max(this.sequence, entry.sequence);
-        if (anchorIds && (!entry.anchorEntryId || !anchorIds.has(entry.anchorEntryId))) continue;
-        if (filter?.source && entry.source !== filter.source) continue;
-        if (filter?.excludeTool && entry.toolName === filter.excludeTool) continue;
-        if (filter?.toolNames && !filter.toolNames.has(entry.toolName)) continue;
-        if (query.executionId && entry.executionId !== query.executionId) continue;
-        if (
-          query.parentToolCallId &&
-          entry.parentToolCallId !== query.parentToolCallId &&
-          entry.rootToolCallId !== query.parentToolCallId
-        )
-          continue;
-        latest.delete(entry.executionId);
-        latest.set(entry.executionId, entry);
-        if (latest.size > MAX_INDEX_RECORDS) {
-          latest.delete(latest.keys().next().value!);
-          complete = false;
-        }
+    let evicted = false;
+    const scan = await this.scanJournal((entry) => {
+      if (anchorIds && (!entry.anchorEntryId || !anchorIds.has(entry.anchorEntryId))) return;
+      if (filter?.source && entry.source !== filter.source) return;
+      if (filter?.excludeTool && entry.toolName === filter.excludeTool) return;
+      if (filter?.toolNames && !filter.toolNames.has(entry.toolName)) return;
+      if (query.executionId && entry.executionId !== query.executionId) return;
+      if (
+        query.parentToolCallId &&
+        entry.parentToolCallId !== query.parentToolCallId &&
+        entry.rootToolCallId !== query.parentToolCallId
+      )
+        return;
+      latest.delete(entry.executionId);
+      latest.set(entry.executionId, entry);
+      if (latest.size > MAX_INDEX_RECORDS) {
+        latest.delete(latest.keys().next().value!);
+        evicted = true;
       }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
+    });
     const limit = Math.max(1, Math.min(MAX_INDEX_RECORDS, Number.isSafeInteger(query.limit) ? query.limit! : 50));
     const records = [...latest.values()]
       .filter((entry) => query.beforeSequence === undefined || entry.sequence < query.beforeSequence)
@@ -192,8 +223,8 @@ export class ExecutionLogStore {
     return {
       records: selected,
       ...(records.length > limit ? { nextBeforeSequence: selected.at(-1)!.sequence } : {}),
-      complete,
-      truncatedTail,
+      complete: scan.complete && !evicted,
+      truncatedTail: scan.truncatedTail,
     };
   }
 
@@ -269,7 +300,7 @@ export class ExecutionLogStore {
         digest.update(chunk);
       if (digest.digest("hex") !== hash) throw new Error("Execution content integrity check failed");
       const bytes = Buffer.alloc(Math.min(maxBytes, size - offset));
-      await handle.read(bytes, 0, bytes.length, offset);
+      await readFullyAt(handle, bytes, offset);
       if (bytes.length && (bytes[0]! & 0xc0) === 0x80)
         throw new Error("Execution content offset splits a UTF-8 character");
       const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes, { stream: offset + bytes.length < size });
@@ -302,36 +333,85 @@ export class ExecutionLogStore {
 
   async recoverInterrupted(): Promise<ToolExecutionRecord[]> {
     await this.recoverAppendBoundary();
-    const page = await this.readLatest({ limit: MAX_INDEX_RECORDS });
-    if (!page.complete)
-      throw new Error("Execution journal is incomplete; recovery requires explicit repair before appending");
+    // Recovery needs outstanding calls, not the bounded index used by history pages.
+    // Leave damaged interior lines in place for diagnostics. Queries still report
+    // incomplete history and export/fork still refuse to claim a complete copy.
+    const pending = new Map<string, ToolExecutionRecord>();
+    await this.scanJournal((entry) => {
+      if (isTerminalExecution(entry.status)) pending.delete(entry.executionId);
+      else pending.set(entry.executionId, entry);
+    });
     const recovered: ToolExecutionRecord[] = [];
-    for (const record of page.records)
-      if (!isTerminalExecution(record.status))
-        recovered.push(
-          await this.append({
-            ...record,
-            status: "interrupted",
-            outcomeUnknown: true,
-            endedAt: Date.now(),
-            error: "Previous Host ended without a durable terminal record",
-          }),
-        );
+    for (const record of pending.values())
+      recovered.push(
+        await this.append({
+          ...record,
+          status: "interrupted",
+          outcomeUnknown: true,
+          endedAt: Date.now(),
+          error: "Previous Host ended without a durable terminal record",
+        }),
+      );
     return recovered;
   }
 
   async copyBranch(targetId: string, anchorIds: ReadonlySet<string>): Promise<void> {
-    const target = new ExecutionLogStore(targetId, this.root),
-      page = await this.readLatest({ limit: MAX_INDEX_RECORDS }, anchorIds);
-    if (!page.complete)
-      throw new Error("Execution-history fork exceeds the indexing budget or contains damaged records");
-    for (const record of [...page.records].reverse()) {
-      if (!record.anchorEntryId || !anchorIds.has(record.anchorEntryId)) continue;
-      const copy = { ...record };
-      for (const key of ["arguments", "result", "output"] as const)
-        if (copy[key]?.ref)
-          copy[key] = await target.payload(await this.readContent(copy[key]!.ref!.hash, MAX_PAYLOAD_BYTES));
-      await target.append(copy);
+    if (targetId === this.sessionId) throw new Error("Cannot fork execution history into itself");
+    await this.flush();
+    const target = this.forkTarget(targetId);
+    // Keep only offsets in the logical record stream on the first pass. The UI
+    // index can evict records, and retaining every payload would be unbounded.
+    const latest = new Map<string, number>();
+    let index = 0;
+    const before = this.journalStat();
+    const scan = await this.scanJournal((entry) => {
+      if (entry.anchorEntryId && anchorIds.has(entry.anchorEntryId)) latest.set(entry.executionId, index);
+      index++;
+    });
+    if (!scan.complete) {
+      // A bad line may not even identify a branch. Never copy its raw bytes
+      // into a child or claim a complete history when its provenance is unclear.
+      await mkdir(target.directory, { recursive: true, mode: 0o700 });
+      await writeFile(path.join(target.directory, "incomplete"), "Source execution history was incomplete.\n", {
+        mode: 0o600,
+        flag: "wx",
+      });
+    }
+    if (!latest.size) return;
+    await mkdir(path.dirname(target.journal), { recursive: true, mode: 0o700 });
+    const handle = await open(target.journal, "a", 0o600);
+    try {
+      index = 0;
+      let batch = "";
+      await this.scanJournal(async (entry) => {
+        if (latest.get(entry.executionId) !== index++) return;
+        if (!entry.anchorEntryId || !anchorIds.has(entry.anchorEntryId))
+          throw new Error("Execution history changed during fork");
+        const copy = { ...entry, sessionId: targetId, sequence: ++target.sequence };
+        for (const key of ["arguments", "result", "output"] as const) {
+          const ref = copy[key]?.ref;
+          if (ref) copy[key] = await target.payload(await this.readContent(ref.hash, MAX_PAYLOAD_BYTES));
+        }
+        batch += JSON.stringify(copy) + "\n";
+        if (batch.length >= 256 * 1024) {
+          await handle.writeFile(batch);
+          batch = "";
+        }
+      });
+      const after = this.journalStat();
+      if (
+        !before ||
+        !after ||
+        forkFileIdentity(before) !== forkFileIdentity(after) ||
+        before.size !== after.size ||
+        before.mtimeNs !== after.mtimeNs ||
+        target.sequence !== latest.size
+      )
+        throw new Error("Execution history changed during fork");
+      if (batch) await handle.writeFile(batch);
+      await handle.sync();
+    } finally {
+      await handle.close();
     }
   }
 
@@ -366,14 +446,20 @@ export class ExecutionLogStore {
       throw error;
     }
     try {
-      const size = (await handle.stat()).size;
+      const initial = await handle.stat({ bigint: true });
+      const size = Number(initial.size);
       if (!size) return;
+      const checkUnchanged = async () => {
+        const current = await handle.stat({ bigint: true });
+        if (current.size !== initial.size || current.mtimeNs !== initial.mtimeNs || current.ctimeNs !== initial.ctimeNs)
+          throw new Error("Execution journal changed during recovery");
+      };
       const last = Buffer.alloc(1);
-      await handle.read(last, 0, 1, size - 1);
+      await readFullyAt(handle, last, size - 1);
       if (last[0] === 10) return;
       const length = Math.min(size, 1024 * 1024),
         tail = Buffer.alloc(length);
-      await handle.read(tail, 0, length, size - length);
+      await readFullyAt(handle, tail, size - length);
       const newline = tail.lastIndexOf(10),
         pending = tail.subarray(newline + 1);
       let valid = true;
@@ -382,8 +468,11 @@ export class ExecutionLogStore {
       } catch {
         valid = false;
       }
-      if (valid) await handle.write(Buffer.from("\n"), 0, 1, size);
-      else {
+      if (valid) {
+        await checkUnchanged();
+        const { bytesWritten } = await handle.write(Buffer.from("\n"), 0, 1, size);
+        if (bytesWritten !== 1) throw new Error("Could not terminate execution journal record");
+      } else {
         if (newline < 0 && size > length) throw new Error("Execution journal tail exceeds the recovery budget");
         await mkdir(path.join(this.directory, "recovery"), { recursive: true, mode: 0o700 });
         const backup = await open(path.join(this.directory, "recovery", `${randomUUID()}.partial`), "wx", 0o600);
@@ -393,6 +482,7 @@ export class ExecutionLogStore {
         } finally {
           await backup.close();
         }
+        await checkUnchanged();
         await handle.truncate(size - length + newline + 1);
       }
       await handle.sync();

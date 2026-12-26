@@ -217,6 +217,15 @@ test("CLI shorthand and casing match in list, settings and actual new sessions w
   ];
   assert.deepEqual(enabledScope(available, ["demo/X/Y"]).models, [available[0]]);
 });
+test("a qualified selection never falls back to a different provider's embedded ID", () => {
+  const direct = { provider: "deepseek", id: "deepseek-v4-flash" };
+  const proxy = { provider: "other", id: "deepseek/deepseek-v4-flash" };
+  const reference = proxy.id;
+  assert.deepEqual(enabledScope([direct, proxy], [reference]).models, [direct]);
+  assert.deepEqual(enabledScope([proxy], [reference]).unavailable, [reference]);
+  assert.deepEqual(enabledScope([proxy], [reference]).models, []);
+  assert.deepEqual(enabledScope([proxy], ["other/" + reference + ":high"]).models, [proxy]);
+});
 test("a real SDK tool continuation keeps the physical model after losing its classifier", async (t) => {
   const { cwd, write } = fixture(t);
   const ref = (modelId) => ({ provider: "demo", modelId });
@@ -338,4 +347,34 @@ test("a real SDK tool continuation keeps the physical model after losing its cla
     "strong",
   );
   assert.deepEqual(brokenProviders(rt), []);
+});
+
+test("qualified globs only span the requested providers, with nested IDs, suffixes and literal sizes", () => {
+  const model = (provider, id) => ({ provider, id });
+  const direct = model("deepseek", "deepseek-v4-flash"),
+    proxy = model("openrouter", "deepseek/deepseek-v4-flash");
+  for (const pattern of ["deepseek/*", "DEEPSEEK/deepseek-v4-*:high", "deepseek/deepseek-v4-flas?"]) {
+    assert.deepEqual(enabledScope([direct, proxy], [pattern]).models, [direct]);
+    assert.deepEqual(enabledScope([proxy], [pattern]).models, []);
+  }
+  assert.deepEqual(enabledScope([direct, proxy], ["openrouter/*"]).models, [proxy]);
+  assert.deepEqual(enabledScope([direct, proxy], ["openrouter/deepseek/*"]).models, [proxy]);
+  const ref = "anthropic/claude-sonnet-4-6[1m]";
+  const unmatched = enabledScope([model("openrouter", ref), model("anthropic", "claude-sonnet-4-61")], [ref]);
+  assert.deepEqual(unmatched.models, []);
+  assert.deepEqual(unmatched.unavailable, [ref]);
+});
+
+test("OpenRouter self-prefixed IDs support CLI shorthand and prefer a true exact reference", () => {
+  for (const name of ["free", "auto", "auto-code"]) {
+    const id = "openrouter/" + name,
+      alias = { provider: "openrouter", id },
+      other = { provider: "proxy", id },
+      exact = { provider: "openrouter", id: name };
+    const scope = enabledScope([alias, other], [id]);
+    assert.deepEqual(scope.models, [alias]);
+    assert.deepEqual(scope.aliases[id], ["openrouter/" + id]);
+    assert.deepEqual(enabledScope([alias, other, exact], [id]).models, [exact]);
+    assert.deepEqual(enabledScope([alias, other, exact], [id]).aliases[id], [id]);
+  }
 });

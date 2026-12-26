@@ -1051,7 +1051,8 @@ test("custom provider visibility can enable all discovered models without enabli
   });
   const detail = fixture.detail("ProviderDetail");
   assert.match(text(detail), /Save newly added models first/);
-  assert.match(text(detail), /1 of 2 enabled/);
+  // The official openai/gpt-6-luna does not grant its proxy namesake.
+  assert.match(text(detail), /0 of 2 enabled/);
   const expected = ["cliproxy/kimi-k3", "cliproxy/openai/gpt-6-luna", "offline/keep-this-choice", "openai/gpt-6-luna"];
   testApi.state.writeResult = { models, enabledModels: expected };
   await fixture.click("Enable all", detail);

@@ -1238,6 +1238,24 @@ code {
   color: var(--text);
 }
 
+.svg-preview {
+  padding: 14px;
+  background: #fff;
+}
+.markdown-body .svg-preview img {
+  display: block;
+  margin: 0 auto;
+  max-width: 100%;
+  max-height: min(65vh, 540px);
+  object-fit: contain;
+  border: 0;
+  border-radius: 0;
+}
+.svg-preview-unavailable {
+  color: var(--text-muted);
+  font-size: calc(12px * var(--chat-font-scale, 1));
+}
+
 .mermaid-block {
   padding: 12px;
   overflow-x: auto;

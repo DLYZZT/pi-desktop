@@ -68,6 +68,7 @@ import {
 import type { SessionInfo } from "@/lib/types";
 import type { ChatInputHandle } from "./ChatInput";
 import type { ChannelsSnapshot } from "@shared/channel-types";
+import { withChannelBinding, withChannelStatus } from "@/lib/channel-snapshot";
 import type { ChatAppearancePreferences } from "@shared/chat-appearance";
 import { worktreePathsEqual } from "@shared/worktree-path";
 import type { BrowserAgentAuthorizationRequest, BrowserAgentAuthorizationDecision } from "../../contract/browser";
@@ -155,8 +156,12 @@ export function AppShell({
     const unsubs: Array<() => void> = [];
     void refreshChannelSnapshot();
     void Promise.all([
-      subscribe("channels.binding", "*", () => void refreshChannelSnapshot()),
-      subscribe("channels.status", "*", () => void refreshChannelSnapshot()),
+      subscribe("channels.binding", "*", (change) =>
+        setChannelSnapshot((current) => withChannelBinding(current, change)),
+      ),
+      subscribe("channels.status", "*", (status) =>
+        setChannelSnapshot((current) => withChannelStatus(current, status)),
+      ),
     ])
       .then((items) => {
         if (disposed) items.forEach((unsubscribe) => unsubscribe());

@@ -6,6 +6,10 @@ export function modelRef(model: Pick<ModelInfo, "provider" | "id">): string {
   return `${model.provider}/${model.id}`;
 }
 
+function acceptsBareId(model: ModelInfo): boolean {
+  return !model.id.includes("/") || model.id.toLowerCase().startsWith(model.provider.toLowerCase() + "/");
+}
+
 type AliasMatches = Record<string, string[]>;
 export function isModelEnabled(model: ModelInfo, enabledModels: string[] | null, aliases?: AliasMatches): boolean {
   if (enabledModels === null) return true;
@@ -13,7 +17,8 @@ export function isModelEnabled(model: ModelInfo, enabledModels: string[] | null,
   return enabledModels.some((raw) => {
     const pattern = stripThinkingSuffix(raw);
     if (aliases && Object.hasOwn(aliases, pattern)) return aliases[pattern].includes(ref);
-    return [model.id, ref].some((id) => id.toLowerCase() === pattern.toLowerCase());
+    const key = pattern.toLowerCase();
+    return ref.toLowerCase() === key || (acceptsBareId(model) && model.id.toLowerCase() === key);
   });
 }
 
@@ -24,7 +29,7 @@ function updateModelSelection(
   aliases?: AliasMatches,
 ): string[] | null {
   const knownRefs = new Set(models.map((m) => modelRef(m).toLowerCase()));
-  const knownIds = new Set(models.map((model) => model.id.toLowerCase()));
+  const knownIds = new Set(models.filter(acceptsBareId).map((model) => model.id.toLowerCase()));
   const preservedUnknown = (enabledModels ?? [])
     .map(stripThinkingSuffix)
     .filter(

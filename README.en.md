@@ -139,7 +139,8 @@ Managed background processes support macOS, Linux, and Windows 11 x64. Windows A
 
 - Select project directories natively and manage Git branches and worktrees
 - Browse project files, open multiple tabs, download files, or reference them in prompts
-- Render syntax-highlighted code, Mermaid, and KaTeX in Agent responses and Markdown files, and preview Word (`.docx`) documents
+- Render syntax-highlighted code, Mermaid, and KaTeX in Agent responses and Markdown files. Inline math accepts `$…$` and `\(…\)`. Display math accepts `$$…$$` and `\[…\]`
+- Preview static diagrams in fenced `svg` blocks or standalone `<svg>…</svg>` and switch to source. Diagrams with scripts, external resources, or more than 256 KiB of source show code only. Word (`.docx`) preview is also available
 - Keep sessions aligned with the project through file watching and Git status awareness
 
 ### Unified model and extension management

@@ -36,6 +36,7 @@ export function splitStreamingMarkdown(source: string): string[] {
   let cursor = 0;
   let fence: { marker: string; size: number; topLevel: boolean } | null = null;
   let mathOpen = false;
+  let bracketMathOpen = false;
   let sawHtmlBlock = false;
   let blankRunStart = -1;
   let previousLineBlank = true;
@@ -64,13 +65,15 @@ export function splitStreamingMarkdown(source: string): string[] {
     } else {
       const open = FENCE_RE.exec(line);
       const opensFence = open !== null && !(open[1][0] === "`" && open[2].includes("`"));
-      const topLevelFence = opensFence && !mathOpen && !sawHtmlBlock && line[0] !== " " && line[0] !== "\t";
+      const topLevelFence =
+        opensFence && !mathOpen && !bracketMathOpen && !sawHtmlBlock && line[0] !== " " && line[0] !== "\t";
       if (
         cursor > blockStart &&
         (topLevelFence ||
           (previousLineBlank &&
             blankRunStart > blockStart &&
             !mathOpen &&
+            !bracketMathOpen &&
             !sawHtmlBlock &&
             !CONTINUATION_START_RE.test(line)))
       ) {
@@ -82,7 +85,13 @@ export function splitStreamingMarkdown(source: string): string[] {
         fence = { marker: open[1][0], size: open[1].length, topLevel: topLevelFence };
       } else {
         if (HTML_BLOCK_START_RE.test(line)) sawHtmlBlock = true;
-        if (countDisplayMathDelimiters(line) % 2 === 1) mathOpen = !mathOpen;
+        if (!mathOpen && line.includes("\\")) {
+          for (const match of line.matchAll(/\\[\\[\]]/g)) {
+            if (match[0] === "\\[") bracketMathOpen = true;
+            else if (match[0] === "\\]") bracketMathOpen = false;
+          }
+        }
+        if (!bracketMathOpen && countDisplayMathDelimiters(line) % 2 === 1) mathOpen = !mathOpen;
       }
     }
     cursor = nextCursor;
