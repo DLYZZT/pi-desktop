@@ -22,6 +22,7 @@ export interface SessionInfo {
   modified: string;
   messageCount: number;
   firstMessage: string;
+  firstMessageImageCount?: number;
   parentSessionId?: string;
   projectRoot?: string;
   worktreeBranch?: string;
@@ -343,6 +344,7 @@ export type LoginProgressEvent =
       type: "device_code";
       userCode: string;
       verificationUri: string;
+      verificationUriComplete?: string;
       intervalSeconds: number | null;
       expiresInSeconds: number | null;
     }

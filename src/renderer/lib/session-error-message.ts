@@ -21,6 +21,38 @@ export function unavailableSessionDirectoryMessage(cwd: string, t: Translate): s
 }
 
 export function sessionClientErrorMessage(error: unknown, t: Translate, fallback: string): string {
+  if (error instanceof RpcError && error.code === "MODEL_SELECTION_REQUIRED") {
+    const { reason, model } = (error.detail ?? {}) as { reason?: string; model?: string };
+    if (reason === "route-unavailable")
+      return t(
+        "modelRouteUnavailable",
+        "An Auto routing model is unavailable. Check all routing targets before sending.",
+      );
+    if (reason === "restore-fallback" && typeof model === "string")
+      return t(
+        "sessionModelUnavailable",
+        "Could not restore {model}. Refresh the model list, then select an available model before sending.",
+      ).replace("{model}", () => model);
+  }
+  if (error instanceof RpcError && error.code === "IMAGE_QUEUE_UNSUPPORTED")
+    return t("queuedImagesUnsupported", "Image messages can be sent after the current response finishes.");
+  if (error instanceof RpcError && error.code === "MODEL_IMAGE_UNSUPPORTED") {
+    const { reason, model } = (error.detail ?? {}) as { reason?: string; model?: string };
+    if (reason === "mixed" && typeof model === "string")
+      return t(
+        "autoImageModelRequired",
+        "Only one Auto target accepts images. Select {model} manually or remove the images.",
+      ).replace("{model}", () => model);
+    if (reason === "text")
+      return t(
+        "textModelAttachmentHint",
+        "This model accepts text only. Choose a model that supports images or remove the images.",
+      );
+    return t(
+      "imageModelUnknown",
+      "Image support could not be verified. Refresh the models or choose an image-capable model.",
+    );
+  }
   if (isEventStreamError(error)) {
     return error.status === "timeout"
       ? t("agentEventStreamTimeout", "Timed out connecting to the agent event stream. Please try again.")

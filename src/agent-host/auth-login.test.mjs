@@ -204,6 +204,76 @@ test("ModelRuntime auth notifications and prompts map onto the desktop login str
   assert.equal(events[0].data.token, promptEvent.data.token);
 });
 
+test("only Radius can forward a same-origin HTTPS prefilled link without userinfo or raw device secrets", async () => {
+  const { createAuthLoginService } = await loadAuthLoginModule();
+  const manual = "https://fixture.test/verify",
+    complete = manual + "?user_code=DEMO";
+  for (const [provider, link, expected] of [
+    ["radius", complete, complete],
+    ["radius", undefined],
+    ["radius", "file:///tmp/test"],
+    ["radius", "https://elsewhere.invalid/login"],
+    ["radius", "http://fixture.test/verify"],
+    ["radius", "https://name:pw@fixture.test/verify"],
+    ["radius", "https://fixture.test:8080/login"],
+    ["radius", "not a URL"],
+    ["radius", manual + "?code=" + "a".repeat(3000)],
+    ["other", complete],
+  ]) {
+    const events = [];
+    const service = createAuthLoginService(
+      { emit: (_t, _k, e) => events.push(e) },
+      () => ({
+        getProvider: () => ({ auth: { oauth: {} } }),
+        async login(_p, _a, interaction) {
+          interaction.notify({
+            type: "device_code",
+            userCode: "DEMO",
+            verificationUri: manual,
+            verificationUriComplete: link,
+            device_code: "do-not-forward",
+            expiresInSeconds: 30,
+          });
+        },
+      }),
+      async () => "fixture",
+    );
+    await service.start(provider);
+    await service.dispose();
+    assert.deepEqual(events[0], {
+      type: "device_code",
+      userCode: "DEMO",
+      verificationUri: manual,
+      expiresInSeconds: 30,
+      intervalSeconds: null,
+      ...(expected ? { verificationUriComplete: expected } : {}),
+    });
+  }
+});
+
+test("an unsafe manual Radius address cannot become an automatic fallback or leak into errors", async () => {
+  const { createAuthLoginService } = await loadAuthLoginModule();
+  const events = [];
+  const service = createAuthLoginService(
+    { emit: (_topic, _key, event) => events.push(event) },
+    () => ({
+      getProvider: () => ({ auth: { oauth: {} } }),
+      async login(_p, _t, interaction) {
+        interaction.notify({
+          type: "device_code",
+          userCode: "DO-NOT-EXPOSE",
+          verificationUri: "https://user:secret@fixture.test/activate",
+        });
+      },
+    }),
+    async () => "fixture",
+  );
+  await service.start("radius");
+  await nextTurn();
+  await service.dispose();
+  assert.deepEqual(events, [{ type: "error", message: "Invalid Radius verification address" }]);
+});
+
 test("pending login tokens are cancelled and resolved by exact provider ownership", async () => {
   const { createAuthLoginService, resolveLoginCode } = await loadAuthLoginModule();
   const events = [];

@@ -15,6 +15,7 @@ import type {
 } from "../shared/types";
 import type { SessionEntry as PiSessionEntry, SessionInfo as PiSessionInfo } from "@earendil-works/pi-coding-agent";
 import { normalizeIncomingMessage } from "../shared/normalize";
+import { CHANNEL_ATTACHMENT_PROMPT_PLACEHOLDER } from "../shared/channel-message";
 import { resolveProject, type ProjectInfo } from "../shared/worktree";
 import { skillInvocationCommandText } from "../shared/skill-invocation";
 import { sessionIndex } from "./session-index";
@@ -53,6 +54,26 @@ async function listAllSessionsFallback(): Promise<SessionInfo[]> {
     // Populate path cache so resolveSessionPath works without a full scan
     cache.set(s.id, s.path);
     const project = s.cwd ? projectByCwd.get(s.cwd) : undefined;
+    // Pi's listAll() omits images from its text preview. Inspect only ambiguous
+    // fallback rows, without opening a writable session or copying image bytes.
+    let firstMessage = s.firstMessage ?? "";
+    let firstMessageImageCount = 0;
+    if (s.messageCount && (!hasCaption(firstMessage) || firstMessage === "(no messages)")) {
+      try {
+        for (const entry of readSessionSnapshot(s.path).getEntries()) {
+          if (entry.type !== "message" || entry.message.role !== "user") continue;
+          const text = getMessageTextContent(entry.message);
+          if (hasCaption(text)) {
+            firstMessage = text;
+            firstMessageImageCount = 0;
+            break;
+          }
+          firstMessageImageCount ||= imageCount(entry.message.content);
+        }
+      } catch {
+        // A session can disappear between listAll and the read-only snapshot.
+      }
+    }
     return {
       path: s.path,
       id: s.id,
@@ -61,7 +82,8 @@ async function listAllSessionsFallback(): Promise<SessionInfo[]> {
       created: s.created instanceof Date ? s.created.toISOString() : String(s.created),
       modified: s.modified instanceof Date ? s.modified.toISOString() : String(s.modified),
       messageCount: s.messageCount,
-      firstMessage: skillInvocationCommandText(s.firstMessage || "(no messages)"),
+      firstMessage: firstMessageImageCount ? "" : skillInvocationCommandText(firstMessage || "(no messages)"),
+      ...(firstMessageImageCount ? { firstMessageImageCount } : {}),
       parentSessionId: s.parentSessionPath ? pathToId.get(s.parentSessionPath) : undefined,
       projectRoot: project?.projectRoot ?? s.cwd,
       ...(project?.isWorktree && project.branch ? { worktreeBranch: project.branch } : {}),
@@ -133,11 +155,19 @@ export function getMessageTextContent(message: unknown): string {
     .join(" ");
 }
 
+// A channel can supply a nonempty compatibility block without a caption.
+function hasCaption(text: string): boolean {
+  return text !== CHANNEL_ATTACHMENT_PROMPT_PLACEHOLDER && Boolean(text.trim());
+}
+
+function imageCount(content: unknown): number {
+  return Array.isArray(content) ? content.filter((block) => block?.type === "image").length : 0;
+}
+
 function getMessageActivityTime(entry: SessionEntry | PiSessionEntry): number | undefined {
   if (entry.type !== "message") return undefined;
   const message = entry.message as unknown as { role?: unknown; timestamp?: unknown };
   if (message.role !== "user" && message.role !== "assistant") return undefined;
-  if (!getMessageTextContent(entry.message)) return undefined;
   if (typeof message.timestamp === "number") return message.timestamp;
   const parsed = Date.parse(entry.timestamp);
   return Number.isNaN(parsed) ? undefined : parsed;
@@ -156,15 +186,25 @@ export async function buildSessionInfoFromManager(
   if (options.cachePath !== false) cacheSessionPath(header.id, filePath);
   let messageCount = 0;
   let firstMessage = "";
+  let firstMessageImageCount = 0;
+  let fallbackMessage = "(no messages)";
   let lastActivityTime: number | undefined;
   for (const entry of entries) {
     if (entry.type !== "message" || !["user", "assistant", "toolResult"].includes(entry.message.role)) continue;
     messageCount += 1;
+    if (entry.message.role === "toolResult") continue;
+    const text = getMessageTextContent(entry.message);
+    const caption = entry.message.role === "user" && hasCaption(text);
+    const images = entry.message.role === "user" && !caption ? imageCount(entry.message.content) : 0;
+    if (!text && !images) continue;
     const activityTime = getMessageActivityTime(entry);
     if (activityTime !== undefined) lastActivityTime = Math.max(lastActivityTime ?? 0, activityTime);
-    const message = entry.message as unknown as { role?: unknown };
-    if (!firstMessage && message.role === "user") {
-      firstMessage = skillInvocationCommandText(getMessageTextContent(entry.message));
+    if (!firstMessage && entry.message.role === "user") {
+      if (caption) firstMessage = skillInvocationCommandText(text);
+      else {
+        if (text === CHANNEL_ATTACHMENT_PROMPT_PLACEHOLDER) fallbackMessage = text;
+        firstMessageImageCount ||= images;
+      }
     }
   }
 
@@ -184,7 +224,8 @@ export async function buildSessionInfoFromManager(
     created,
     modified,
     messageCount,
-    firstMessage: firstMessage || "(no messages)",
+    firstMessage: firstMessage || (firstMessageImageCount ? "" : fallbackMessage),
+    ...(!firstMessage && firstMessageImageCount ? { firstMessageImageCount } : {}),
     ...(parentSessionId ? { parentSessionId } : {}),
     projectRoot: project?.projectRoot ?? cwd,
     ...(project?.isWorktree && project.branch ? { worktreeBranch: project.branch } : {}),

@@ -32,7 +32,7 @@ test("UI prompts and messaging-channel turns share one serial session scheduler"
     isCompacting: false,
     autoCompactionEnabled: true,
     autoRetryEnabled: true,
-    model: undefined,
+    model: { provider: "fixture", id: "multimodal", input: ["text", "image"] },
     modelRuntime: { getModel: () => undefined },
     sessionManager: {
       getHeader: () => ({ cwd: "/tmp/shared-workspace" }),

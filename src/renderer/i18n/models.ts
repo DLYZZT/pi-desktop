@@ -1,5 +1,13 @@
 // Translation entries owned by the models domain.
 export const enUS: Record<string, string> = {
+  radiusChooseLogin: "Choose how to sign in to Radius",
+  radiusDeviceLogin: "Use a device code on another device",
+  radiusBrowserLogin: "Sign in with a browser (recommended)",
+  radiusDeviceQr: "Radius sign-in QR code",
+  radiusDeviceVerify: "Check that the code on the verification page matches the one below before approving.",
+  radiusOpenDeviceLink: "Open prefilled link",
+  radiusDeviceLinkFailed: "Could not open the link. Use the manual code below.",
+  modelDeviceCodeExpired: "This code expired. Sign in again to get a new code.",
   modelRepairBeforeSaving: "Review the highlighted fields before saving.",
   modelDuplicateHint: "Review duplicate IDs. Saving other changes is allowed.",
   modelDuplicateId: "Duplicate ID within this type. The last definition takes effect.",
@@ -233,6 +241,14 @@ export const enUS: Record<string, string> = {
 };
 
 export const zhCN: Record<string, string> = {
+  radiusChooseLogin: "选择 Radius 登录方式",
+  radiusDeviceLogin: "使用设备码在另一台设备上登录",
+  radiusBrowserLogin: "使用浏览器登录（推荐）",
+  radiusDeviceQr: "Radius 登录二维码",
+  radiusDeviceVerify: "扫码或打开预填链接。确认验证页面上的代码与下方一致后，再批准登录。",
+  radiusOpenDeviceLink: "打开预填链接",
+  radiusDeviceLinkFailed: "无法打开链接。请手动输入下方代码。",
+  modelDeviceCodeExpired: "验证码已过期，请重新登录获取新代码。",
   modelRepairBeforeSaving: "请先修正上方标记的字段，再保存。",
   modelDuplicateHint: "存在重复型号，仍可保存其他修改。",
   modelDuplicateId: "同类型的模型 ID 重复，最后一条定义生效。",
@@ -454,6 +470,14 @@ export const zhCN: Record<string, string> = {
 };
 
 export const zhTW: Record<string, string> = {
+  radiusChooseLogin: "選擇 Radius 登入方式",
+  radiusDeviceLogin: "使用裝置代碼在其他裝置上登入",
+  radiusBrowserLogin: "使用瀏覽器登入（建議）",
+  radiusDeviceQr: "Radius 登入 QR 碼",
+  radiusDeviceVerify: "掃描 QR 碼或開啟預填連結。確認驗證頁面上的代碼與下方一致後，再核准登入。",
+  radiusOpenDeviceLink: "開啟預填連結",
+  radiusDeviceLinkFailed: "無法開啟連結。請手動輸入下方代碼。",
+  modelDeviceCodeExpired: "驗證碼已過期，請重新登入取得新代碼。",
   modelRepairBeforeSaving: "請先修正上方標記的欄位，再儲存。",
   modelDuplicateHint: "存在重複型號，仍可儲存其他修改。",
   modelDuplicateId: "同類型的模型 ID 重複，最後一筆定義生效。",

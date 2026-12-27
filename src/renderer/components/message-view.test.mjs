@@ -80,6 +80,58 @@ test("channel attachment placeholders expose meaningful copy text", () => {
   assert.match(html, /title="Copy message"/);
 });
 
+for (const text of ["Read both cards", "\uFFFC"]) {
+  test(
+    "channel files stay visible alongside images " + (text === "\uFFFC" ? "without a caption" : "with a caption"),
+    () => {
+      const html = renderToStaticMarkup(
+        createElement(MessageView, {
+          message: {
+            role: "user",
+            channelSource: "telegram",
+            channelAttachments: [
+              { kind: "image", name: "first.png" },
+              { kind: "file", name: "manifest.txt", mime: "text/plain" },
+              { kind: "image", name: "second.png" },
+            ],
+            content: [
+              { type: "text", text },
+              { type: "image", data: "YQ==", mimeType: "image/png" },
+              { type: "image", data: "Yg==", mimeType: "image/png" },
+            ],
+          },
+        }),
+      );
+      assert.equal(html.match(/manifest\.txt/g)?.length, 1);
+      assert.equal(html.match(/<img /g)?.length, 2);
+      assert.match(html, /YQ==.*Yg==/s);
+      assert.doesNotMatch(html, /first\.png|second\.png|\uFFFC/);
+      if (text !== "\uFFFC") assert.match(html, /Read both cards/);
+      assert.match(html, /title="Copy message"/);
+    },
+  );
+}
+
+test("channel file labels are plain text, separate from the original caption", () => {
+  const html = renderToStaticMarkup(
+    createElement(MessageView, {
+      message: {
+        role: "user",
+        channelSource: "feishu",
+        channelAttachments: [
+          { kind: "file", name: "budget <draft>.txt" },
+          { kind: "voice", mime: "audio/ogg" },
+        ],
+        content: "Check these",
+      },
+    }),
+  );
+  assert.match(html, /budget &lt;draft&gt;\.txt/);
+  assert.match(html, /audio\/ogg/);
+  assert.match(html, /<div>Check these<\/div>/);
+  assert.doesNotMatch(html, /<a |<draft>/);
+});
+
 test("legacy attachment placeholders without metadata disable copy", () => {
   const html = renderToStaticMarkup(
     createElement(MessageView, {

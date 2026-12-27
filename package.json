@@ -69,10 +69,10 @@
     "test:windows-powershell": "node --test scripts/test-windows-powershell.mjs"
   },
   "dependencies": {
-    "@earendil-works/pi-ai": "1.11.0",
-    "@earendil-works/pi-coding-agent": "1.11.0",
-    "@earendil-works/pi-mcp": "1.11.0",
-    "@earendil-works/pi-telemetry": "1.11.0",
+    "@earendil-works/pi-ai": "1.12.0",
+    "@earendil-works/pi-coding-agent": "1.12.0",
+    "@earendil-works/pi-mcp": "1.12.0",
+    "@earendil-works/pi-telemetry": "1.12.0",
     "@larksuiteoapi/node-sdk": "^1.71.1",
     "@lobehub/icons": "^5.6.0",
     "@rc-component/qrcode": "^2.0.0",
@@ -95,7 +95,7 @@
     "rehype-sanitize": "^6.0.0",
     "remark-gfm": "^4.0.1",
     "remark-math": "^6.0.0",
-    "semver": "7.8.5",
+    "semver": "7.8.6",
     "silk-wasm": "^3.7.1",
     "tar": "7.5.22",
     "typebox": "1.3.27",
@@ -103,11 +103,14 @@
     "yauzl": "3.4.0"
   },
   "overrides": {
-    "@earendil-works/pi-agent-core": "1.11.0",
-    "@earendil-works/pi-codemode": "1.11.0",
-    "@earendil-works/pi-schema": "1.11.0",
-    "@earendil-works/pi-telemetry": "1.11.0",
-    "@earendil-works/pi-tui": "1.11.0",
+    "@earendil-works/pi-agent-core": "1.12.0",
+    "@earendil-works/pi-codemode": "1.12.0",
+    "@earendil-works/pi-schema": "1.12.0",
+    "@earendil-works/pi-telemetry": "1.12.0",
+    "@earendil-works/pi-tui": "1.12.0",
+    "electron-updater": {
+      "semver": "7.8.6"
+    },
     "@xmldom/xmldom": "0.8.15"
   },
   "devDependencies": {

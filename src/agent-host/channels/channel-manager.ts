@@ -1024,7 +1024,11 @@ export class ChannelManager {
       } catch (error) {
         await progressiveOutput?.cancel().catch(() => undefined);
         const message = safeChannelError(error);
-        if (error instanceof Error && "code" in error && error.code === "MODEL_CONFIG_INVALID") {
+        if (
+          error instanceof Error &&
+          "code" in error &&
+          (error.code === "MODEL_CONFIG_INVALID" || error.code === "MODEL_IMAGE_UNSUPPORTED")
+        ) {
           try {
             this.state.addDelivery(
               await adapter.send({

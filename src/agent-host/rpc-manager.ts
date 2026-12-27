@@ -9,6 +9,8 @@ import { assertProviderReady } from "./runtime-safety";
 import { retiredRadiusSelection, radiusSelectionError, radiusAvailable } from "./radius-retirement";
 import { SessionResourceReload } from "./session-resource-reload";
 import { SessionModelConfig } from "./session-model-config";
+import { checkImageSubmission } from "./auto-routing";
+import { dispatchPrompt } from "./session-prompt";
 import { loadSessionToolSelection } from "./session-shell";
 import { buildLiveSessionStats } from "./session-stats";
 import { AUTO_ROUTING_PROVIDER } from "../contract/model-settings";
@@ -480,6 +482,7 @@ export class AgentSessionWrapper {
       // Extensions can start runs outside the wrapper queue; let their existing source finish first.
       if (this.inner.isStreaming || this.inner.isCompacting) await this.inner.waitForIdle();
       await this.prepareModelTurn();
+      if (params.images?.length) checkImageSubmission(this.inner);
       this.emit({ type: "channel_turn_start", runId: params.runId });
       this.externalTurnActive = true;
       this.externalTurnChannel = params.channel;
@@ -608,42 +611,26 @@ export class AgentSessionWrapper {
     if (this.forceEmptySystemPrompt && this.shouldWaitForExtensions(type)) this.syncDesktopToolActivation();
     if (["prompt", "steer", "follow_up", "compact"].includes(type))
       this.modelSelection.assertReady(this.inner, type === "compact" ? "direct" : "user");
+    if (
+      Array.isArray(command.images) &&
+      command.images.length &&
+      ["steer", "follow_up", "prompt"].includes(type) &&
+      (type !== "prompt" || command.streamingBehavior || this.isRunning())
+    )
+      throw new RpcError({
+        code: "IMAGE_QUEUE_UNSUPPORTED",
+        message: "Image messages can be sent after the current response finishes.",
+      });
 
     switch (type) {
-      case "prompt": {
-        // Fire and forget — events come via subscribe
-        const clientRunId =
-          typeof command.clientRunId === "number" && Number.isSafeInteger(command.clientRunId)
-            ? command.clientRunId
-            : undefined;
-        const promptImages = command.images as Array<{ type: "image"; data: string; mimeType: string }> | undefined;
-        const streamingBehavior = command.streamingBehavior as "steer" | "followUp" | undefined;
-        if (!streamingBehavior) browserAgentRuntime.beginTurn(this.sessionId, "local");
-        const invokePrompt = async () => {
-          await this.prepareModelTurn(!streamingBehavior);
-          return this.inner.prompt(command.message as string, {
-            ...(promptImages?.length ? { images: promptImages } : {}),
-            ...(streamingBehavior ? { streamingBehavior } : {}),
-            source: "rpc",
-          });
-        };
-        const operation = streamingBehavior ? invokePrompt() : this.enqueueTurn(invokePrompt);
-        operation
-          .then(() => {
-            if (!streamingBehavior) this.emit({ type: "prompt_done", clientRunId });
-          })
-          .catch((error) => {
-            this.emit({
-              type: "prompt_error",
-              ...(error instanceof RpcError ? { errorCode: error.code } : {}),
-              clientRunId,
-              ...(this.agentSettled ? { aborted: this.agentSettled.aborted } : {}),
-              errorMessage: error instanceof Error ? error.message : String(error),
-            });
-            if (!streamingBehavior) this.emit({ type: "prompt_done", clientRunId });
-          });
-        return null;
-      }
+      case "prompt":
+        return dispatchPrompt(this.inner, command, {
+          enqueue: (task) => this.enqueueTurn(task),
+          prepare: (sync) => this.prepareModelTurn(sync),
+          begin: () => browserAgentRuntime.beginTurn(this.sessionId, "local"),
+          emit: (event) => this.emit(event),
+          settled: () => this.agentSettled,
+        });
 
       case "abort":
         this.turnDialogsCancelled = this.promptRunning;

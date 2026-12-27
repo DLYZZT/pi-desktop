@@ -313,6 +313,24 @@ export const McpConfig = forwardRef<McpConfigHandle, { cwd: string | null; sessi
               "Project entries override global entries with the same name. A permission dialog appears when tools are first used.",
             )}
           </p>
+          {scope === "global" && (
+            <details className="mcp-scope-description">
+              <summary className="cursor-pointer">{t("radiusMcpTitle", "Set up Radius web search")}</summary>
+              <p>
+                {t(
+                  "radiusMcpHelp",
+                  "Sign in to Radius in Models, then import this JSON in Global settings. Verify the address before confirming. The server receives your Radius credential. Review conflicts and test the connection.",
+                )}
+              </p>
+              <pre className="select-text">
+                {JSON.stringify(
+                  { mcpServers: { radius: { url: "https://radius.pi.dev/mcp", auth: { provider: "radius" } } } },
+                  null,
+                  2,
+                )}
+              </pre>
+            </details>
+          )}
           {scope === "project" && panel?.projectTrusted === false && (
             <p role="status">
               {t(

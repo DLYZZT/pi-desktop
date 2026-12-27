@@ -410,6 +410,8 @@ export interface SessionInfo {
   modified: string;
   messageCount: number;
   firstMessage: string;
+  /** First image-only user turn, used as a localized title until there is user text. */
+  firstMessageImageCount?: number;
   parentSessionId?: string; // set if this session was forked from another
   /** Main repo root shared by all worktrees of this cwd (cwd itself for non-git dirs).
    *  Always set by the server; optional because the client builds transient

@@ -452,6 +452,49 @@ test("@ project references and absolute local file references keep their distinc
   await act(async () => renderer.unmount());
 });
 
+test("restored image previews show the full frame and removing one preserves the other payload", async (t) => {
+  const draftKey = "full-image-previews";
+  const images = ["YQ==", "Yg=="].map((data) => ({ data, mimeType: "image/png" }));
+  storedValues.set(
+    `pi-desktop-draft:${draftKey}`,
+    JSON.stringify({ schemaVersion: 2, value: "check the edges", images, files: [], updatedAt: Date.now() }),
+  );
+  const sent = [];
+  let renderer;
+  await act(async () => {
+    renderer = create(
+      createElement(ChatInput, {
+        draftKey,
+        isStreaming: false,
+        onAbort() {},
+        onSend(message, attachments) {
+          sent.push([message, attachments.map(({ data, mimeType }) => ({ data, mimeType }))]);
+        },
+      }),
+    );
+  });
+  t.after(async () => {
+    await act(async () => renderer.unmount());
+    storedValues.delete(`pi-desktop-draft:${draftKey}`);
+  });
+  const previews = () => renderer.root.findAllByType("img").map((n) => n.props);
+  assert.deepEqual(
+    previews().map((p) => p.alt),
+    ["Attached image 1", "Attached image 2"],
+  );
+  assert.ok(previews().every((p) => p.style.objectFit === "contain"));
+  const remove = renderer.root.findByProps({ "aria-label": "Remove image 1" });
+  await act(async () => remove.props.onClick());
+  assert.deepEqual(
+    previews().map((p) => p.src),
+    ["data:image/png;base64,Yg=="],
+  );
+  assert.equal(previews()[0].alt, "Attached image 1");
+  const send = renderer.root.findAllByType("button").find((n) => n.children.includes("Send"));
+  await act(async () => send.props.onClick());
+  assert.deepEqual(sent, [["check the edges", [images[1]]]]);
+});
+
 test("streaming image queue attempts keep the complete draft in the composer", async () => {
   const draftKey = `image-queue-${Date.now()}`;
   storedValues.set(

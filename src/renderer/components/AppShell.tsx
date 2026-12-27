@@ -1144,7 +1144,7 @@ export function AppShell({
               <div
                 role="heading"
                 aria-level={1}
-                title={getSessionDisplayTitle(displayedSession ?? selectedSession, 240)}
+                title={getSessionDisplayTitle(displayedSession ?? selectedSession, 240, t)}
                 style={{
                   flex: "1 1 auto",
                   minWidth: 0,
@@ -1157,7 +1157,7 @@ export function AppShell({
                   fontWeight: 650,
                 }}
               >
-                {getSessionDisplayTitle(displayedSession ?? selectedSession)}
+                {getSessionDisplayTitle(displayedSession ?? selectedSession, undefined, t)}
               </div>
             )}
             {selectedSession && (
@@ -1547,7 +1547,7 @@ export function AppShell({
           request={browserAuthorization}
           sessionTitle={
             selectedSession?.id === browserAuthorization.sessionId
-              ? getSessionDisplayTitle(displayedSession ?? selectedSession, 240)
+              ? getSessionDisplayTitle(displayedSession ?? selectedSession, 240, t)
               : browserAuthorization.sessionId
           }
           onRespond={respondToBrowserAuthorization}

@@ -22,7 +22,7 @@ const { ModelsConfig, useSessionModels, testApi } = await importTestBundle("mode
     loader: "ts",
   },
   tsconfig: path.join(import.meta.dirname, "../../../tsconfig.renderer.json"),
-  external: ["react", "react-dom", "react-dom/*"],
+  external: ["react", "react-dom", "react-dom/*", "@rc-component/qrcode"],
   plugins: [
     {
       name: "models-notification-fixture",
@@ -61,7 +61,7 @@ const { ModelsConfig, useSessionModels, testApi } = await importTestBundle("mode
           if(method === 'settings.advanced.get') return {config:{retry:{maxRetries:3}},version:'advanced-v1'};
           if(method === 'models.catalog') return {models:[{provider:'fixture',modelId:'fast',name:'Fast',type:'chat',available:true,virtual:false},{provider:'fixture',modelId:'strong',name:'Strong',type:'chat',available:true,virtual:false},{provider:'typesafe',modelId:'jev-latest',name:'Jev',type:'classifier',available:true,virtual:false}]};
           if(method === 'modelsConfig.get') {if(state.configError)throw state.configError;return {config:structuredClone(state.config),version:state.version,issues:state.issues,warnings:state.warnings};}
-          if(method === 'auth.providers')return {providers:[{id:'oauth-fixture',name:'OAuth fixture',usesCallbackServer:false,loggedIn:true}]};
+          if(method === 'auth.providers')return {providers:[{id:state.oauthId,name:'OAuth fixture',usesCallbackServer:false,loggedIn:true}]};
           if(method === 'auth.allProviders')return {providers:state.apiKeyProviders??[{id:'api-fixture',displayName:'API fixture',configured:true,modelCount:1}]};
           let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});
           state.requests.push({method,params,resolve,reject});return promise;
@@ -77,6 +77,7 @@ const text = (node) => (typeof node === "string" ? node : (node.children?.map(te
 
 async function mount(t, options = {}) {
   testApi.reset();
+  testApi.state.oauthId = options.oauthId ?? "oauth-fixture";
   if (options.config) testApi.state.config = options.config;
   if (options.apiKeyProviders) testApi.state.apiKeyProviders = options.apiKeyProviders;
   testApi.state.configError = options.configError ?? null;
@@ -673,6 +674,59 @@ test("OAuth URLs use one native open path and cancelled subscriptions cannot ope
   await fixture.event(0, { type: "auth", url: "https://fixture.test/late", instructions: null, token: "late" });
   assert.equal(fixture.opened.length, 2);
   assert.equal(fixture.sources[0].closed, 1);
+});
+
+test("Radius prefilled sign-in opens only on click and clears QR, manual code and link on cancellation", async (t) => {
+  const f = await mount(t, { oauthId: "radius" });
+  await f.select("OAuth fixture");
+  await f.click("Re-login", f.detail("OAuthDetail"));
+  const event = {
+    type: "device_code",
+    userCode: "QR-FIXTURE",
+    verificationUri: "https://fixture.test/device",
+    verificationUriComplete: "https://fixture.test/device?user_code=QR-FIXTURE",
+    intervalSeconds: 1,
+    expiresInSeconds: 60,
+  };
+  await f.event(0, event);
+  const rendered = () => JSON.stringify(f.renderer.toJSON());
+  assert.deepEqual(f.opened, []);
+  assert.match(rendered(), /QR-FIXTURE/);
+  assert.match(rendered(), /Radius sign-in QR code/);
+  assert.ok(rendered().includes(event.verificationUri));
+  assert.ok(!rendered().includes(event.verificationUriComplete));
+  await f.click("Open prefilled link", f.detail("OAuthDetail"));
+  assert.deepEqual(f.opened, [event.verificationUriComplete]);
+  await f.click("Cancel", f.detail("OAuthDetail"));
+  await f.event(0, event);
+  assert.doesNotMatch(rendered(), /Radius sign-in QR code|QR-FIXTURE|Open prefilled link/);
+  assert.equal(f.sources[0].closed, 1);
+  await f.click("Re-login", f.detail("OAuthDetail"));
+  await f.event(1, { ...event, verificationUriComplete: undefined });
+  assert.deepEqual(f.opened, [event.verificationUriComplete, event.verificationUri]);
+  await f.event(1, { type: "success" });
+  assert.doesNotMatch(rendered(), /QR-FIXTURE/);
+});
+
+test("expired Radius challenges cannot reopen or leave a QR code in the panel", async (t) => {
+  const f = await mount(t, { oauthId: "radius" });
+  await f.select("OAuth fixture");
+  await f.click("Re-login", f.detail("OAuthDetail"));
+  await f.event(0, {
+    type: "device_code",
+    userCode: "EXPIRED",
+    verificationUri: "https://fixture.test/",
+    verificationUriComplete: "https://fixture.test/?code=EXPIRED",
+    expiresInSeconds: 0,
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
+  const rendered = JSON.stringify(f.renderer.toJSON());
+  assert.doesNotMatch(rendered, /EXPIRED|Open prefilled link|Radius sign-in QR code/);
+  assert.match(rendered, /This code expired/);
+  assert.equal(f.sources[0].closed, 1);
+  assert.deepEqual(f.opened, []);
 });
 
 test("OAuth selection preserves the option id and waits for the terminal event before publishing credentials", async (t) => {

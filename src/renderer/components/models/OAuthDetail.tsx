@@ -7,6 +7,7 @@ import { type ModelSelectionControl, ManagedModelsControl } from "./ManagedModel
 import { AuthReplacementNotice } from "./AuthReplacementNotice";
 import type { CredentialMutationOptions } from "@contract/auth";
 import { oauthProviderName, authPromptLabel } from "./provider-display";
+import { RadiusDeviceLogin } from "./RadiusDeviceLogin";
 
 type OAuthLoginState =
   | { phase: "idle" }
@@ -16,6 +17,8 @@ type OAuthLoginState =
       phase: "device_code";
       userCode: string;
       verificationUri: string;
+      verificationUriComplete?: string;
+      expiresAt?: number;
       intervalSeconds: number | null;
       expiresInSeconds: number | null;
     }
@@ -125,14 +128,21 @@ export function OAuthDetail({
               );
             }
           } else if (data.type === "device_code") {
+            const complete = provider.id === "radius" ? data.verificationUriComplete : undefined;
+            const seconds = data.expiresInSeconds;
             setLoginState({
               phase: "device_code",
               userCode: data.userCode,
               verificationUri: data.verificationUri,
+              verificationUriComplete: complete,
+              expiresAt:
+                provider.id === "radius" && seconds !== null && Number.isFinite(seconds)
+                  ? Date.now() + seconds * 1000
+                  : undefined,
               intervalSeconds: data.intervalSeconds ?? null,
               expiresInSeconds: data.expiresInSeconds ?? null,
             });
-            if (data.verificationUri) {
+            if (!complete && data.verificationUri) {
               void (
                 window.piBridge?.openExternal(data.verificationUri) ??
                 Promise.resolve(window.open(data.verificationUri, "_blank", "noopener,noreferrer"))
@@ -212,6 +222,23 @@ export function OAuthDetail({
     void call("auth.loginCancel", { provider: provider.id }).catch(() => {});
     onReloadCredentials?.();
   }, [closeProgress, provider.id, onReloadCredentials]);
+
+  useEffect(() => {
+    if (loginState.phase !== "device_code" || loginState.expiresAt === undefined) return;
+    const attempt = loginAttemptRef.current;
+    const timer = setTimeout(
+      () => {
+        if (attempt !== loginAttemptRef.current) return;
+        handleCancelLogin();
+        setLoginState({
+          phase: "error",
+          message: t("modelDeviceCodeExpired", "This code expired. Sign in again to get a new code."),
+        });
+      },
+      Math.min(2147483647, Math.max(0, loginState.expiresAt - Date.now())),
+    );
+    return () => clearTimeout(timer);
+  }, [loginState, handleCancelLogin, t]);
 
   const handleLogout = useCallback(async () => {
     try {
@@ -335,7 +362,11 @@ export function OAuthDetail({
         )}
         {loginState.phase === "select" && (
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-            <p style={{ margin: 0, fontSize: 12, color: "var(--text-muted)", lineHeight: 1.5 }}>{loginState.message}</p>
+            <p style={{ margin: 0, fontSize: 12, color: "var(--text-muted)", lineHeight: 1.5 }}>
+              {provider.id === "radius"
+                ? t("radiusChooseLogin", "Choose how to sign in to Radius")
+                : loginState.message}
+            </p>
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
               {loginState.options.map((option) => (
                 <button
@@ -352,7 +383,11 @@ export function OAuthDetail({
                     textAlign: "left",
                   }}
                 >
-                  {option.label}
+                  {provider.id === "radius" && option.id === "device-code"
+                    ? t("radiusDeviceLogin", "Use a device code on another device")
+                    : provider.id === "radius" && option.id === "browser"
+                      ? t("radiusBrowserLogin", "Sign in with a browser (recommended)")
+                      : option.label}
                 </button>
               ))}
             </div>
@@ -433,6 +468,9 @@ export function OAuthDetail({
         )}
         {loginState.phase === "device_code" && (
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            {loginState.verificationUriComplete && (
+              <RadiusDeviceLogin url={loginState.verificationUriComplete} expiresAt={loginState.expiresAt} />
+            )}
             <p style={{ margin: 0, fontSize: 12, color: "var(--text-muted)", lineHeight: 1.5 }}>
               {t("modelOpenVerificationPage", "Open the verification page and enter this code:")}
             </p>

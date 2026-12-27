@@ -211,6 +211,7 @@ export class SessionModelSelection {
       throw new RpcError({
         code: "MODEL_SELECTION_REQUIRED",
         message: "MODEL_SELECTION_REQUIRED: Review the unavailable Auto routing targets in model settings.",
+        detail: { reason: notice.reason },
       });
     if (notice.reason === "radius-retired") throw radiusSelectionError(!!notice.radiusReplacementAvailable);
     const saved = notice.requested ? `${notice.requested.provider}/${notice.requested.modelId}` : "the saved model";
@@ -221,6 +222,9 @@ export class SessionModelSelection {
     throw new RpcError({
       code: "MODEL_SELECTION_REQUIRED",
       message: `MODEL_SELECTION_REQUIRED: Could not safely restore ${saved}. Select a model explicitly before sending.${azureHint}`,
+      ...(notice.reason === "restore-fallback" && notice.requested && !azureHint
+        ? { detail: { reason: notice.reason, model: saved } }
+        : {}),
     });
   }
   selected(_model: ModelLike): void {

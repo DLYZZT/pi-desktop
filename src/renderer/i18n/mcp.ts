@@ -1,4 +1,7 @@
 export const enUS: Record<string, string> = {
+  radiusMcpTitle: "Set up Radius web search",
+  radiusMcpHelp:
+    "Sign in to Radius in Models, then import this JSON in Global settings. Verify the address before confirming. The server receives your Radius credential. Review conflicts and test the connection.",
   mcpSchemaFallback:
     "{tool} has a parameter name that model APIs reject. Only Codemode can call it. Your direct setting and permissions are unchanged.",
   mcpCodemodeUnavailable: "Codemode is disabled in this session.",
@@ -115,6 +118,9 @@ export const enUS: Record<string, string> = {
   mcpWorkingDirectory: "Working directory",
 };
 export const zhCN: Record<string, string> = {
+  radiusMcpTitle: "配置 Radius 网络搜索",
+  radiusMcpHelp:
+    "先在模型设置中登录 Radius，再在全局范围导入以下 JSON。服务器将接收你的 Radius 凭据，请核对地址和同名服务，确认导入后测试连接。",
   mcpSchemaFallback: "{tool} 含模型接口不支持的参数名，现仅能通过 Codemode 调用。原有 direct 配置和权限不变。",
   mcpCodemodeUnavailable: "当前会话未启用 Codemode。",
   mcpDescription: "服务器摘要",
@@ -225,6 +231,9 @@ export const zhCN: Record<string, string> = {
   mcpWorkingDirectory: "工作目录",
 };
 export const zhTW: Record<string, string> = {
+  radiusMcpTitle: "設定 Radius 網路搜尋",
+  radiusMcpHelp:
+    "先在模型設定中登入 Radius，再於全域範圍匯入以下 JSON。伺服器會收到你的 Radius 憑證，請核對位址和同名服務，確認匯入後測試連線。",
   mcpSchemaFallback: "{tool} 含模型介面不支援的參數名稱，現僅能透過 Codemode 呼叫。原有 direct 設定和權限不變。",
   mcpCodemodeUnavailable: "目前會話未啟用 Codemode。",
   mcpDescription: "伺服器摘要",

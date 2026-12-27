@@ -20,6 +20,20 @@ export function resolvePackage(from, name, exists) {
   }
 }
 
+/** Check what each production consumer actually loads, including nested packages in ASAR. */
+export function validateProductionSemver({ readPackage, exists }) {
+  const roots = [
+    "",
+    resolvePackage("", "@earendil-works/pi-coding-agent", exists),
+    resolvePackage("", "electron-updater", exists),
+  ];
+  for (const from of roots) {
+    const root = resolvePackage(from, "semver", exists);
+    const actual = readPackage(`${root}/package.json`).version;
+    if (!semver.satisfies(actual, "^7.8.6")) throw new Error(`Unpatched production semver at ${root}: ${actual}`);
+  }
+}
+
 /** Resolve from each importer's location, including nested shrinkwrap packages and ASAR hoisting. */
 export function validatePiPackageGraph({
   readPackage,
@@ -62,6 +76,10 @@ export function validatePiRuntimeAssets({ graph, readPackage, exists }) {
   for (const root of graph.keys()) {
     const manifest = readPackage(`${root}/package.json`);
     if (manifest.name === "@earendil-works/pi-ai") required.add(`${root}/dist/auth/oauth/openai-chatgpt.js`);
+    if (manifest.name === "@earendil-works/pi-ai" && semver.gte(manifest.version, "1.12.0")) {
+      required.add(`${root}/dist/auth/oauth/radius.js`);
+      required.add(`${root}/dist/providers/preferred.js`);
+    }
     // models-config-validation reads the published schema for every supported SDK version.
     if (manifest.name === "@earendil-works/pi-coding-agent") {
       required.add(`${root}/schemas/models.schema.json`);

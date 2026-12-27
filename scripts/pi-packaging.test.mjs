@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import test from "node:test";
+import { validateProductionSemver } from "./pi-runtime-contract.mjs";
 import {
   assertFileSetSources,
   assertLockedPackage,
@@ -13,6 +14,20 @@ import {
 } from "./pi-packaging.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
+
+test("a nested unpatched semver must not hide behind a patched root", () => {
+  const packages = new Map([["node_modules/semver/package.json", { version: "7.8.6" }]]);
+  const options = { exists: (file) => packages.has(file), readPackage: (file) => packages.get(file) };
+  const parents = ["@earendil-works/pi-coding-agent", "electron-updater"];
+  for (const p of parents) packages.set("node_modules/" + p + "/package.json", {});
+  validateProductionSemver(options);
+  for (const p of parents) {
+    const file = "node_modules/" + p + "/node_modules/semver/package.json";
+    packages.set(file, { version: "7.7.4" });
+    assert.throws(() => validateProductionSemver(options), /Unpatched production semver/);
+    packages.delete(file);
+  }
+});
 
 for (const layout of ["hoisted", "nested"]) {
   test(`Pi ${layout} authoring assets keep imports, catalogs, docs and native modules complete`, () => {

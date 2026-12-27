@@ -1,4 +1,4 @@
-import { formatTime } from "@/lib/message-metadata";
+import { createStreamRateEstimator, formatTime } from "@/lib/message-metadata";
 import { memo, useState, useRef, useEffect, useMemo, useSyncExternalStore } from "react";
 import { MarkdownBody } from "./MarkdownBody";
 import { ToolResultImages } from "./ToolResultImages";
@@ -167,22 +167,23 @@ function UserMessageView({
           .join("\n");
   const skillInvocation = useMemo(() => parseSkillInvocation(content), [content]);
 
-  const imageBlocks: ImageContent[] =
-    typeof message.content === "string"
-      ? []
-      : message.content.filter((b): b is ImageContent => b.type === "image" && !b.deferredContent);
-
+  const imageBlocks = getMessageImages(message.content);
   const isChannelAttachmentPlaceholder = !!message.channelSource && content === CHANNEL_ATTACHMENT_PROMPT_PLACEHOLDER;
+  // File-only placeholders already display the full attachment description.
+  const showAttachmentSummary = isChannelAttachmentPlaceholder && imageBlocks.length === 0;
+  const channelFiles =
+    message.channelSource && !showAttachmentSummary
+      ? message.channelAttachments?.filter((attachment) => attachment.kind !== "image")
+      : undefined;
   const attachmentCopyContent = isChannelAttachmentPlaceholder
     ? channelAttachmentCopyText(message.channelAttachments, imageBlocks)
     : "";
   const visibleContent = isChannelAttachmentPlaceholder
-    ? imageBlocks.length > 0
-      ? ""
-      : attachmentCopyContent || t("channelAttachment", "Attachment")
+    ? ""
     : skillInvocation
       ? (skillInvocation.userMessage ?? "")
       : content;
+  const afterImages = Boolean(channelFiles?.length || visibleContent);
   const skillCommand = skillInvocation ? skillInvocationCommandText(content) : null;
   const copyableContent = isChannelAttachmentPlaceholder ? attachmentCopyContent : (skillCommand ?? visibleContent);
 
@@ -228,38 +229,50 @@ function UserMessageView({
               invocation={skillInvocation}
               cwd={cwd}
               onOpenFile={onOpenFile}
-              followedByContent={imageBlocks.length > 0 || Boolean(visibleContent)}
+              followedByContent={imageBlocks.length > 0 || afterImages}
             />
           )}
           {imageBlocks.length > 0 && (
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: afterImages ? 8 : 0 }}>
+              {imageBlocks.map((img, i) => (
+                <img
+                  key={i}
+                  src={imageSource(img)}
+                  alt=""
+                  style={{
+                    maxWidth: 240,
+                    maxHeight: 240,
+                    borderRadius: 6,
+                    objectFit: "contain",
+                    display: "block",
+                    border: "1px solid color-mix(in srgb, var(--user-fg) 18%, transparent)",
+                  }}
+                />
+              ))}
+            </div>
+          )}
+          {!!channelFiles?.length && (
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: visibleContent ? 8 : 0 }}>
-              {imageBlocks.map((img, i) => {
-                // lib/types.ts ImageContent uses {source:{type,data,media_type,url}}
-                // pi-ai on-disk format uses flat {data, mimeType} — handle both
-                const flat = img as unknown as { data?: string; mimeType?: string };
-                const src = img.source
-                  ? img.source.type === "base64"
-                    ? `data:${img.source.media_type};base64,${img.source.data}`
-                    : (img.source.url ?? "")
-                  : flat.data
-                    ? `data:${flat.mimeType};base64,${flat.data}`
-                    : "";
-                return (
-                  <img
-                    key={i}
-                    src={src}
-                    alt=""
-                    style={{
-                      maxWidth: 240,
-                      maxHeight: 240,
-                      borderRadius: 6,
-                      objectFit: "contain",
-                      display: "block",
-                      border: "1px solid color-mix(in srgb, var(--user-fg) 18%, transparent)",
-                    }}
-                  />
-                );
-              })}
+              {channelFiles.map(({ name, mime }, index) => (
+                <span
+                  key={index}
+                  style={{
+                    padding: "3px 8px",
+                    borderRadius: 6,
+                    background: "rgba(0, 0, 0, 0.16)",
+                    fontSize: scaledChatFont(12),
+                    overflowWrap: "anywhere",
+                  }}
+                >
+                  {t("channelAttachment", "Attachment")}
+                  {(name || mime) && <bdi>{` · ${name || mime}`}</bdi>}
+                </span>
+              ))}
+            </div>
+          )}
+          {showAttachmentSummary && (
+            <div style={{ whiteSpace: "pre-wrap" }}>
+              {attachmentCopyContent || t("channelAttachment", "Attachment")}
             </div>
           )}
           {visibleContent && (
@@ -591,7 +604,6 @@ function AssistantMessageView({
   const blocks = blockItems.map(({ block }) => block);
   const { t } = useI18n();
   const { copied, label: copyLabel, copy } = useCopyFeedback();
-  const streamStartRef = useRef<number | null>(null);
   const [tps, setTps] = useState<number | null>(null);
   const blockItemsRef = useRef(blockItems);
   blockItemsRef.current = blockItems;
@@ -626,10 +638,11 @@ function AssistantMessageView({
         }
         return next;
       });
-      streamStartRef.current = null;
       setTps(null);
       return;
     }
+    const estimateRate = createStreamRateEstimator();
+    setTps(null);
     const tick = () => {
       const items = blockItemsRef.current;
       const bs = items.map(({ block }) => block);
@@ -657,15 +670,11 @@ function AssistantMessageView({
         return changed ? next : prev;
       });
 
-      const chars = countStreamedChars(bs);
-      if (chars === 0) return;
-      if (streamStartRef.current === null) streamStartRef.current = now;
-      const elapsed = (now - streamStartRef.current) / 1000;
-      if (elapsed > 0.5) setTps(chars / 4 / elapsed);
+      setTps(estimateRate(countStreamedChars(bs), performance.now()));
     };
     const id = setInterval(tick, 300);
     return () => clearInterval(id);
-  }, [isStreaming]);
+  }, [isStreaming, message.timestamp]);
 
   if (!hasRenderableAssistantMessage(message, { isStreaming }) && !isStreaming) return null;
 

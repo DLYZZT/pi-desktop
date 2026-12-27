@@ -319,7 +319,7 @@ const SessionItem = memo(function SessionItem({
     [],
   );
 
-  const title = getSessionDisplayTitle(session);
+  const title = getSessionDisplayTitle(session, undefined, t);
 
   const startRename = useCallback(
     (e: React.MouseEvent) => {

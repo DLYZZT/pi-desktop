@@ -19,3 +19,18 @@ export function formatByteSize(bytes: number): string {
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 102.4) / 10} KB`;
   return `${Math.round(bytes / 1024 / 102.4) / 10} MB`;
 }
+
+/** A resumed view receives a cumulative snapshot. Only new characters were generated
+ * during the measured interval. A shorter buffer starts a fresh sample on retries. */
+export function createStreamRateEstimator() {
+  let start: { chars: number; time: number } | undefined;
+  let previous = 0;
+  return (chars: number, time: number): number | null => {
+    if (!start || chars < previous || time <= start.time) {
+      start = chars ? { chars, time } : undefined;
+    }
+    previous = chars;
+    if (!start || chars === start.chars || time - start.time < 500) return null;
+    return ((chars - start.chars) / 4) * (1000 / (time - start.time));
+  };
+}

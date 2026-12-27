@@ -35,6 +35,7 @@ type SubmissionDraft = Pick<
 /** Submit a captured draft through one command path and restore failures by revision. */
 export function useComposerSubmission({
   draft,
+  textOnly,
   clearInput,
   isStreaming,
   onSend,
@@ -43,7 +44,7 @@ export function useComposerSubmission({
   onPromptWithStreamingBehavior,
   onBuiltinCommand,
   onAudioUnlock,
-}: ComposerActions & { draft: SubmissionDraft; clearInput: () => void; isStreaming: boolean }) {
+}: ComposerActions & { draft: SubmissionDraft; clearInput: () => void; isStreaming: boolean; textOnly?: boolean }) {
   const { t } = useI18n();
   const {
     value,
@@ -60,7 +61,7 @@ export function useComposerSubmission({
     const text = value.trim();
     const msg = [text, ...attachedFiles.map(localFileReferenceToMarkdown)].filter(Boolean).join(" ");
     if (!msg && !attachedImages.length) return;
-    if (isStreaming) return;
+    if (isStreaming || (textOnly && attachedImages.length)) return;
     const validationRevision = getRevision();
     if (!(await validateLocalFileReferences(attachedFiles))) return;
     if (validationRevision !== getRevision()) {
@@ -96,6 +97,7 @@ export function useComposerSubmission({
     commitCurrentDraft,
     getRevision,
     isStreaming,
+    textOnly,
     onAudioUnlock,
     onBuiltinCommand,
     onSend,

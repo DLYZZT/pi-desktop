@@ -129,6 +129,8 @@ Managed background processes support macOS, Linux, and Windows 11 x64. Windows A
 
 ### MCP services and tools
 
+- For Radius web search, sign in under Settings → Models, then expand “Set up Radius web search” in Settings → MCP → Global. Import the example JSON, check the address and any conflicts, then test the connection. Signing in leaves MCP configuration and tool permissions unchanged.
+
 - When upgrading from Pi 1.8, extensions that register tools late should use `pi.registerPendingNamespace(namespace, ready)`. Codemode now returns an empty list from `reachesTools()`. A script can use `await api("mcp__docs")` to wait for a specific server. Direct tools with unsupported parameter names are available through Codemode only. The tools panel explains why.
 - Add, edit, or import global and project-scoped stdio or Streamable HTTP services in Settings → MCP, inspect connection status, test connections, and reconnect
 - Use MCP OAuth sign-in, cancellation, credential refresh, and provider credential references; browse tools, resources, and resource templates, and preview resource content
@@ -146,6 +148,9 @@ Managed background processes support macOS, Linux, and Windows 11 x64. Windows A
 ### Unified model and extension management
 
 - On main, new Windows sessions default to PowerShell; choose Bash in Settings → General → Default Agent shell.
+- For Radius device sign-in, scan the locally generated QR code or choose “Open prefilled link”. Check that both codes match before approving. You can still open the verification page and enter the code manually.
+- Auto requires both its fast and strong models to support images. Otherwise your draft stays available while you select an image-capable model or remove the images. Image requests cannot automatically retry on a text-only model.
+- This source tree uses Pi 1.12.0. Compared with 1.11.0, its bundled catalog removes 23 entries and raises the base input or output rate for 27 existing entries across OpenRouter, Hugging Face, Vercel AI Gateway and Fireworks. Estimates for new requests may rise. Recorded costs stay unchanged. Check your provider's bill for actual charges.
 - Prefer the local model directory when sessions start; explicitly refresh the remote directory when needed while preserving cached models across offline, timeout, or partial-provider failures
 - Use API keys, subscriptions, or OAuth as supported by each provider, with guided credential setup, confirmation before replacing existing credentials, and migration of older Azure configuration
 - Choose chat, decision or image generation when adding a custom model. The same ID can have separate overrides and tests for each type. Tests make real requests and may incur charges. Upgrade any CLI sharing `models.json` to Pi 1.11.0 before saving these types

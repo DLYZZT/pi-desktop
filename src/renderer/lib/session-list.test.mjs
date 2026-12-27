@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { enUS, zhCN, zhTW } from "../i18n/session.ts";
 
 import {
   filterSessionsForQuery,
@@ -63,6 +64,31 @@ test("builds stable compact titles from names, prompts, and ids", () => {
     getSessionDisplayTitle(session("id", { firstMessage: "A long title for truncation" }), 12),
     "A long titl…",
   );
+});
+
+test("image-only titles and search use the same locale, without shadowing names or literal messages", () => {
+  const only = session("images", { firstMessageImageCount: 2 });
+  for (const [dictionary, expected] of [
+    [enUS, "Image message (2)"],
+    [zhCN, "图片消息（2 张）"],
+    [zhTW, "圖片訊息（2 張）"],
+  ]) {
+    const t = (key) => dictionary[key];
+    assert.equal(getSessionDisplayTitle(only, 72, t), expected);
+    assert.deepEqual(filterSessionsForQuery([only, session("other")], expected, undefined, t), [only]);
+    assert.equal(getSessionDisplayTitle({ ...only, name: "Custom" }, 72, t), "Custom");
+    assert.equal(getSessionDisplayTitle(session("literal", { firstMessage: "(no messages)" }), 72, t), "(no messages)");
+  }
+});
+
+test("an attachment placeholder has a localized searchable title when the image count is unavailable", () => {
+  const item = session("im", { firstMessage: "\uFFFC" });
+  for (const dictionary of [enUS, zhCN, zhTW]) {
+    const t = (key) => dictionary[key];
+    assert.equal(getSessionDisplayTitle(item, 72, t), dictionary.channelAttachment);
+    assert.deepEqual(filterSessionsForQuery([item], dictionary.channelAttachment, undefined, t), [item]);
+    assert.equal(getSessionDisplayTitle({ ...item, name: "Custom" }, 72, t), "Custom");
+  }
 });
 
 test("initial session restore waits for a successful list result", () => {

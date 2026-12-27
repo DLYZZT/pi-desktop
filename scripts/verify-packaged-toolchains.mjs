@@ -14,6 +14,7 @@ import {
   resolvePackage,
   validatePiPackageGraph,
   validatePiRuntimeAssets,
+  validateProductionSemver,
 } from "./pi-runtime-contract.mjs";
 import { assertLockedPackage, validatePiAuthoringAssets, validatePiNotices } from "./pi-packaging.mjs";
 
@@ -281,6 +282,7 @@ function verifyPiRuntimeAssets(resources, platform, arch) {
     rootPackages: PI_RUNTIME_ROOTS,
   });
   validatePiRuntimeAssets({ graph, readPackage, exists });
+  validateProductionSemver({ readPackage, exists });
   validatePiAuthoringAssets({ graph, readPackage, exists, platform, arch });
   validatePiNotices({
     graph,

@@ -1,12 +1,16 @@
 // Translation entries owned by the session domain.
 export const enUS: Record<string, string> = {
+  imageMessageTitle: "Image message ({count})",
+  sessionModelUnavailable:
+    "Could not restore {model}. Refresh the model list, then select an available model before sending.",
   stopCurrentCommand: "Stop command",
   sessionWaitingForInput: "Waiting for input",
   modelSupportsImages: "Supports images",
   modelTextOnly: "Text only",
   modelRoutedImages: "Depends on routed model",
-  textModelAttachmentHint:
-    "This model accepts text only. Choose a model that supports images to send the image content.",
+  textModelAttachmentHint: "This model accepts text only. Choose a model that supports images or remove the images.",
+  autoImageModelRequired: "Only one Auto target accepts images. Select {model} manually or remove the images.",
+  imageModelUnknown: "Image support could not be verified. Refresh the models or choose an image-capable model.",
   compactEmpty: "Send a message before compacting the conversation.",
   composerMessage: "Message input",
   retryRateLimited: "Provider rate limit reached",
@@ -291,12 +295,16 @@ export const enUS: Record<string, string> = {
 };
 
 export const zhCN: Record<string, string> = {
+  imageMessageTitle: "图片消息（{count} 张）",
+  sessionModelUnavailable: "未能恢复 {model}。请刷新模型列表，再手动选择可用模型后发送。",
   stopCurrentCommand: "停止命令",
   sessionWaitingForInput: "等待确认",
   modelSupportsImages: "支持图片",
   modelTextOnly: "仅文本",
   modelRoutedImages: "取决于实际模型",
-  textModelAttachmentHint: "当前模型仅支持文本。请选择支持图片的模型，以发送图片内容。",
+  textModelAttachmentHint: "当前模型仅支持文本。请切换到支持图片的模型，或移除图片后再发送。",
+  autoImageModelRequired: "Auto 的两个模型中只有一个支持图片。请手动选择 {model}，或移除图片后再发送。",
+  imageModelUnknown: "暂时无法确认模型是否支持图片。请刷新模型列表，或选择支持图片的模型。",
   compactEmpty: "发送消息后即可压缩会话。",
   composerMessage: "消息输入框",
   retryRateLimited: "模型服务已限流",
@@ -574,12 +582,16 @@ export const zhCN: Record<string, string> = {
 };
 
 export const zhTW: Record<string, string> = {
+  imageMessageTitle: "圖片訊息（{count} 張）",
+  sessionModelUnavailable: "無法還原 {model}。請重新整理模型清單，再手動選擇可用的模型後傳送。",
   stopCurrentCommand: "停止命令",
   sessionWaitingForInput: "等候確認",
   modelSupportsImages: "支援圖片",
   modelTextOnly: "僅文字",
   modelRoutedImages: "依實際模型而定",
-  textModelAttachmentHint: "目前模型僅支援文字。請選擇支援圖片的模型，以傳送圖片內容。",
+  textModelAttachmentHint: "目前模型僅支援文字。請切換至支援圖片的模型，或移除圖片後再傳送。",
+  autoImageModelRequired: "Auto 的兩個模型中只有一個支援圖片。請手動選擇 {model}，或移除圖片後再傳送。",
+  imageModelUnknown: "暫時無法確認模型是否支援圖片。請重新整理模型清單，或選擇支援圖片的模型。",
   compactEmpty: "傳送訊息後即可壓縮對話。",
   composerMessage: "訊息輸入框",
   retryRateLimited: "模型服務已達流量限制",

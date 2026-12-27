@@ -127,6 +127,56 @@ Check the current change`;
   );
 });
 
+test("image-only history exposes the attachment count without inserting a title or image bytes", async (t) => {
+  const image = { type: "image", mimeType: "image/png", data: "PRIVATE_IMAGE_BYTES" };
+  const file = writeSession("image-only", { message: [{ type: "text", text: "" }, image, image] });
+  t.after(() => rmSync(file, { force: true }));
+  const before = readFileSync(file);
+  const index = new SessionIndex();
+  const info = await index.refreshPath(file);
+  assert.equal(info.messageCount, 1);
+  assert.equal(info.firstMessage, "");
+  assert.equal(info.firstMessageImageCount, 2);
+  assert.doesNotMatch(JSON.stringify(info), /PRIVATE_IMAGE_BYTES|no messages/);
+  assert.deepEqual(readFileSync(file), before);
+  const second = new SessionIndex();
+  await second.refreshAll();
+  assert.equal((await second.getAll()).find((s) => s.id === "image-only").firstMessageImageCount, 2);
+  const manager = SessionManager.open(file);
+  manager.appendMessage({ role: "user", timestamp: Date.parse("2026-08-08T00:00:00Z"), content: [image] });
+  const later = await second.refreshPath(file);
+  assert.equal(later.modified, "2026-08-08T00:00:00.000Z");
+  assert.equal(later.firstMessageImageCount, 2);
+  manager.appendMessage({
+    role: "user",
+    timestamp: Date.parse("2026-08-09T00:00:00Z"),
+    content: [image, { type: "text", text: "First caption" }],
+  });
+  const captioned = await second.refreshPath(file);
+  assert.equal(captioned.firstMessage, "First caption");
+  assert.equal(captioned.firstMessageImageCount, undefined);
+});
+
+test("an IM attachment placeholder never hides the image count or a later caption", async (t) => {
+  const file = writeSession("im-uncaptioned", {
+    message: [
+      { type: "text", text: "\uFFFC" },
+      { type: "image", data: "IMAGE_BYTES", mimeType: "image/png" },
+    ],
+  });
+  t.after(() => rmSync(file, { force: true }));
+  const before = readFileSync(file);
+  const index = new SessionIndex();
+  const info = await index.refreshPath(file);
+  assert.equal(info.firstMessage, "");
+  assert.equal(info.firstMessageImageCount, 1);
+  assert.deepEqual(readFileSync(file), before);
+  SessionManager.open(file).appendMessage({ role: "user", timestamp: Date.now(), content: "Caption \uFFFC retained" });
+  const updated = await index.refreshPath(file);
+  assert.equal(updated.firstMessage, "Caption \uFFFC retained");
+  assert.equal(updated.firstMessageImageCount, undefined);
+});
+
 test("refreshPath updates only one changed file and removePath deletes it", async () => {
   const index = new SessionIndex();
   await index.refreshAll();

@@ -4,6 +4,7 @@ import {
   PI_RUNTIME_ROOTS,
   validatePiPackageGraph,
   validatePiRuntimeAssets,
+  validateProductionSemver,
   probePiRuntime,
 } from "./pi-runtime-contract.mjs";
 import path from "node:path";
@@ -38,6 +39,11 @@ const graph = validatePiPackageGraph({
   rootPackages: PI_RUNTIME_ROOTS,
 });
 validatePiRuntimeAssets({ graph, readPackage: readJson, exists: (entry) => existsSync(path.join(root, entry)) });
+validateProductionSemver({ readPackage: readJson, exists: (entry) => existsSync(path.join(root, entry)) });
+validateProductionSemver({
+  readPackage: (entry) => lockfile.packages[entry.slice(0, -"/package.json".length)],
+  exists: (entry) => Object.hasOwn(lockfile.packages, entry.slice(0, -"/package.json".length)),
+});
 validatePiNotices({
   graph,
   readPackage: readJson,

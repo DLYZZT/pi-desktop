@@ -4,6 +4,24 @@ import { RpcError } from "../../contract/types.ts";
 import { enUS, zhCN, zhTW } from "../i18n/session.ts";
 import { sessionClientErrorMessage, unavailableSessionDirectoryMessage } from "./session-error-message.ts";
 
+test("unavailable and mixed Auto targets expose the exact model with a localized corrective action", () => {
+  const model = "openrouter/$&/test:free";
+  for (const dictionary of [enUS, zhCN, zhTW]) {
+    for (const [code, reason, key] of [
+      ["MODEL_SELECTION_REQUIRED", "restore-fallback", "sessionModelUnavailable"],
+      ["MODEL_IMAGE_UNSUPPORTED", "mixed", "autoImageModelRequired"],
+      ["MODEL_IMAGE_UNSUPPORTED", "text", "textModelAttachmentHint"],
+      ["MODEL_IMAGE_UNSUPPORTED", "unknown", "imageModelUnknown"],
+    ]) {
+      const error = new RpcError({ code, message: "Host error", detail: { reason, model } });
+      assert.equal(
+        sessionClientErrorMessage(error, (k) => dictionary[k], "fallback"),
+        dictionary[key].replace("{model}", () => model),
+      );
+    }
+  }
+});
+
 test("missing-directory notices and command errors use the same localized copy and preserve the saved path", () => {
   const cwd = "/work/$&/project";
   const error = new RpcError({ code: "SESSION_CWD_UNAVAILABLE", message: "Host error", detail: { cwd } });

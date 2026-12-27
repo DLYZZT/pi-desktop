@@ -406,8 +406,8 @@ export function SessionSidebar({
   const filterActive = sessionFilter.trim().length > 0;
   const bodySearch = useSessionBodySearch(allSessions, sessionFilter, searchBody);
   const filteredSessions = useMemo(
-    () => filterSessionsForQuery(allSessions, sessionFilter, bodySearch.matches),
-    [allSessions, sessionFilter, bodySearch.matches],
+    () => filterSessionsForQuery(allSessions, sessionFilter, bodySearch.matches, t),
+    [allSessions, sessionFilter, bodySearch.matches, t],
   );
   // Sessions of every worktree in a project share one group. Paths come from
   // mixed sources (session files, git output) and may differ in separators or

@@ -15,6 +15,7 @@ export interface ContextUsage {
 }
 
 export interface ModelLike {
+  input?: readonly string[];
   baseUrl?: string;
   id: string;
   provider: string;

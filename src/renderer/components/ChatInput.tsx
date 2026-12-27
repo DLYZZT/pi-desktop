@@ -249,7 +249,13 @@ const ChatInputComponent = forwardRef<ChatInputHandle, Props>(function ChatInput
     }
   }, [clearDraft, onEditorDraftChange, resetAtQuery]);
 
+  const textOnly =
+    !!toolbarOptions.model &&
+    toolbarOptions.modelImageInputs?.[`${toolbarOptions.model.provider}:${toolbarOptions.model.modelId}`] === "text";
+  const canSend =
+    !(textOnly && attachedImages.length) && !!(value.trim() || attachedImages.length || attachedFiles.length);
   const { handleSend, sendQueued } = useComposerSubmission({
+    textOnly,
     draft,
     clearInput,
     isStreaming,
@@ -795,17 +801,14 @@ const ChatInputComponent = forwardRef<ChatInputHandle, Props>(function ChatInput
           </div>
         )}
         {retryInfo && <RetryStatus retryInfo={retryInfo} />}
-        {attachedImages.length > 0 &&
-          toolbarOptions.model &&
-          toolbarOptions.modelImageInputs?.[`${toolbarOptions.model.provider}:${toolbarOptions.model.modelId}`] ===
-            "text" && (
-            <div role="status" className="text-xs text-text-muted">
-              {t(
-                "textModelAttachmentHint",
-                "This model accepts text only. Choose a model that supports images to send the image content.",
-              )}
-            </div>
-          )}
+        {attachedImages.length > 0 && textOnly && (
+          <div role="status" className="mb-2 text-xs text-text-muted">
+            {t(
+              "textModelAttachmentHint",
+              "This model accepts text only. Choose a model that supports images or remove the images.",
+            )}
+          </div>
+        )}
         {imageAttachNotice && (
           <div
             role="alert"
@@ -910,22 +913,26 @@ const ChatInputComponent = forwardRef<ChatInputHandle, Props>(function ChatInput
         )}
         {/* Image previews */}
         {attachedImages.length > 0 && (
-          <div style={{ display: "flex", gap: 6, marginBottom: 6, flexWrap: "wrap" }}>
+          <div style={{ display: "flex", gap: 10, marginBottom: 6, flexWrap: "wrap" }}>
             {attachedImages.map((img, i) => (
               <div key={i} style={{ position: "relative", flexShrink: 0 }}>
                 <img
                   src={img.previewUrl}
-                  alt=""
+                  alt={t("composerImageNumber", "Attached image {index}").replace("{index}", String(i + 1))}
                   style={{
-                    width: 56,
-                    height: 56,
-                    objectFit: "cover",
+                    minWidth: 56,
+                    maxWidth: 128,
+                    height: 64,
+                    objectFit: "contain",
+                    background: "var(--bg-panel)",
                     borderRadius: 6,
                     border: "1px solid var(--border)",
                     display: "block",
                   }}
                 />
                 <button
+                  type="button"
+                  aria-label={t("composerRemoveImage", "Remove image {index}").replace("{index}", String(i + 1))}
                   onClick={() => removeImage(i)}
                   style={{
                     position: "absolute",
@@ -1493,7 +1500,7 @@ const ChatInputComponent = forwardRef<ChatInputHandle, Props>(function ChatInput
             ) : (
               <button
                 onClick={handleSend}
-                disabled={!value.trim() && !attachedImages.length && !attachedFiles.length}
+                disabled={!canSend}
                 style={{
                   flexShrink: 0,
                   alignSelf: "flex-end",
@@ -1501,15 +1508,11 @@ const ChatInputComponent = forwardRef<ChatInputHandle, Props>(function ChatInput
                   alignItems: "center",
                   gap: 6,
                   padding: "10px 18px",
-                  background:
-                    value.trim() || attachedImages.length || attachedFiles.length ? "var(--accent)" : "var(--bg-hover)",
+                  background: canSend ? "var(--accent)" : "var(--bg-hover)",
                   border: "none",
                   borderRadius: 9,
-                  color:
-                    value.trim() || attachedImages.length || attachedFiles.length
-                      ? "var(--on-accent)"
-                      : "var(--text-dim)",
-                  cursor: value.trim() || attachedImages.length || attachedFiles.length ? "pointer" : "not-allowed",
+                  color: canSend ? "var(--on-accent)" : "var(--text-dim)",
+                  cursor: canSend ? "pointer" : "not-allowed",
                   fontSize: scaledChatFont(12.5),
                   fontWeight: 700,
                   fontFamily: "var(--font-mono)",

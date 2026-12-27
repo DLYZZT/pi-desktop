@@ -19,6 +19,20 @@ type Pending = {
 const loginCallbacks = new Map<string, Pending>();
 const activeLogins = new Map<string, AbortController>();
 
+// The SDK checks the scheme, but a QR code is also followed outside our browser.
+// Compare with this login's manual verification page, not the model API gateway.
+function radiusVerificationUrl(manual: string, complete?: string): string | undefined {
+  // The plain page can auto-open on fallback. Never pass embedded credentials to it.
+  const page = URL.parse(manual);
+  if (!page || !["https:", "http:"].includes(page.protocol) || page.username || page.password)
+    throw new Error("Invalid Radius verification address");
+  if (!complete || complete.length > 2048) return;
+  const link = URL.parse(complete);
+  if (!link || link.protocol !== "https:" || link.origin !== page.origin) return;
+  if (link.username || link.password || link.href.length > 2048) return;
+  return link.href;
+}
+
 export function resolveLoginCode(provider: string, token: string, code: string): boolean {
   const pending = loginCallbacks.get(token);
   if (!pending || pending.provider !== provider) return false;
@@ -198,15 +212,21 @@ export function createAuthLoginService(
             });
             break;
           }
-          case "device_code":
+          case "device_code": {
+            const complete =
+              provider === "radius"
+                ? radiusVerificationUrl(event.verificationUri, event.verificationUriComplete)
+                : undefined;
             emit(provider, {
               type: "device_code",
               userCode: event.userCode,
               verificationUri: event.verificationUri,
+              ...(complete ? { verificationUriComplete: complete } : {}),
               intervalSeconds: event.intervalSeconds ?? null,
               expiresInSeconds: event.expiresInSeconds ?? null,
             });
             break;
+          }
           case "progress":
             emit(provider, { type: "progress", message: event.message });
             break;

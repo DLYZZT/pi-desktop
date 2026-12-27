@@ -392,7 +392,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   });
 
   const promoteNewSession = useCallback(
-    (messageCount = 0, firstMessage = "(no messages)") => {
+    (messageCount = 0, firstMessage = "(no messages)", imageCount = 0) => {
       const sid = sessionIdRef.current;
       if (!isActive() || !isNew || !newSessionCwd || !sid || newSessionPromotedRef.current) return;
       newSessionPromotedRef.current = true;
@@ -405,6 +405,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         modified: new Date().toISOString(),
         messageCount,
         firstMessage,
+        ...(!firstMessage.trim() && imageCount ? { firstMessageImageCount: imageCount } : {}),
       });
     },
     [isActive, isNew, newSessionCwd, onSessionCreated],
@@ -783,7 +784,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
               clientRunId: promptRunId,
               ...(piImages?.length ? { images: piImages } : {}),
             });
-            promoteNewSession(1, message);
+            promoteNewSession(1, message, images?.length);
             // Auto-title the brand-new session from its first message. Fire and
             // forget: generation is a silent background LLM request and the Host
             // applies it with a rename guard (a manual rename always wins).
