@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
-import type { ExtensionAPI, SessionManager, SessionMessageEntry } from "@earendil-works/pi-coding-agent";
+import type {
+  BoundaryContextPreview,
+  ExtensionAPI,
+  SessionManager,
+  SessionMessageEntry,
+} from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import type { ExecutionHistoryPage, ExecutionQuery, ToolExecutionRecord } from "../contract/executions";
 import { validateExecutionQuery } from "../contract/executions";
@@ -258,6 +263,37 @@ export class SessionExecutionHistory {
       },
     };
   }
+  private async executionSnapshot(messages: BoundaryContextPreview["contextMessages"]) {
+    const page = await this.query(
+      { limit: 8 },
+      getAgentSessionSource(this.manager) === "channel" ? "channel" : "local",
+      true,
+    );
+    if (!page.records.length && !this.writeFailures.size) return;
+    const customType = "pi-desktop-execution-state";
+    // Only consult the current projection. Compaction or a fork can remove an
+    // earlier observation even though its execution is still in the journal.
+    // Forked journals renumber sequences, but keep execution IDs.
+    const stateKey = (record: ToolExecutionRecord) => `${record.executionId}:${record.status}`;
+    const unseen = new Set(page.records.map(stateKey));
+    for (let i = messages.length - 1; i >= 0 && unseen.size; i--) {
+      const message = messages[i];
+      if (message.role !== "custom" || message.customType !== customType) continue;
+      const states = (message.details as { states?: unknown } | undefined)?.states;
+      if (Array.isArray(states)) for (const key of states) unseen.delete(key);
+    }
+    const records = page.records
+      .filter((record) => unseen.has(stateKey(record)))
+      .map(({ executionId, toolName, status, resourceRefs }) => ({ executionId, toolName, status, resourceRefs }));
+    if (!records.length && !this.writeFailures.size) return;
+    return {
+      customType,
+      details: { states: [...unseen] },
+      content: `Recorded tool execution states (historical observations): ${JSON.stringify(records)}. History complete: ${page.complete}. Persistence failures: ${JSON.stringify([...this.writeFailures.values()])}. Use tool_history_get for original results and verification before repeating interrupted effects.`,
+      display: false,
+    };
+  }
+
   extension() {
     return {
       name: "pi-desktop-execution-history",
@@ -289,31 +325,15 @@ export class SessionExecutionHistory {
             this.writeFailures.set(this.key(event.toolCallId), "Execution completion was not durably recorded");
           }
         });
-        pi.on("context", async (event) => {
-          const page = await this.query(
-            { limit: 8 },
-            getAgentSessionSource(this.manager) === "channel" ? "channel" : "local",
-            true,
-          );
-          if (!page.records.length && !this.writeFailures.size) return;
-          const records = page.records.map(({ executionId, toolName, status, resourceRefs }) => ({
-            executionId,
-            toolName,
-            status,
-            resourceRefs,
-          }));
-          return {
-            messages: [
-              ...event.messages,
-              {
-                role: "custom",
-                customType: "pi-desktop-execution-state",
-                content: `Recorded tool execution states (historical observations): ${JSON.stringify(records)}. History complete: ${page.complete}. Persistence failures: ${JSON.stringify([...this.writeFailures.values()])}. Use tool_history_get for original results and verification before repeating interrupted effects.`,
-                display: false,
-                timestamp: Date.now(),
-              },
-            ],
-          };
+        pi.on("before_agent_start", async (_event, ctx) => {
+          const snapshot = await this.executionSnapshot(ctx.sessionManager.buildSessionProjection().messages);
+          if (snapshot) return { message: snapshot };
+        });
+        // Keep the observation where the model first saw it, including on replay.
+        pi.on("turn_end", async (event) => {
+          if (!event.toolResults.length && !this.writeFailures.size) return;
+          const snapshot = await this.executionSnapshot(event.context.contextMessages);
+          if (snapshot) return { entries: [...event.entries, { type: "custom_message", ...snapshot }] };
         });
       },
     };
